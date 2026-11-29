@@ -414,7 +414,8 @@ function leagueView(){
   return `<div class="row"><button class="btn sm" data-act="home">‹ Leagues</button><div class="grow"></div><span class="chip live">● Live</span></div>
   <h2 style="margin-top:12px;margin-bottom:2px">${esc(L.name)}</h2>
   ${realAdmin()?`<div class="orgbar"><button class="btn sm ${orgMode?"on":""}" data-act="orgMode">Organizer mode: ${orgMode?"ON":"OFF"}</button><small style="color:var(--mute)">${orgMode?"You can edit every game and the league.":"You act as a player: only your team's games."}</small></div>`:""}
-  <p style="margin:0;font-size:14px;color:var(--mute)">${realAdmin()?"You're the organizer":"Player"}${t?` · Your team: <b>${esc(tname(t))}</b>`:adm?"":" · Not linked to a team yet"}</p>
+  ${realAdmin()?`<div class="orgbar"><label for="myTeamSel" style="margin:0;font-size:14px">Your team:</label>${teamSelect("myTeamSel",me.uid,t||"").replace('<select ','<select id="myTeamSel" style="width:auto;min-height:36px" ')}</div>`:""}
+  <p style="margin:0;font-size:14px;color:var(--mute)">${realAdmin()?"You're the organizer"+(t?"":" · pick your team above to enter your own games"):"Player"}${!realAdmin()&&t?` · Your team: <b>${esc(tname(t))}</b>`:!realAdmin()?" · Not linked to a team yet":""}</p>
   <div class="tabs" role="tablist">${tabs.map(([k,v])=>`<button class="tab" role="tab" aria-selected="${st.tab===k}" data-act="tab" data-id="${k}">${v}${k==="results"&&att?` <span class="chip live">${att}</span>`:""}</button>`).join("")}</div>${body}`;
 }
 const pills=(cur,items,act="rot")=>`<div class="pills">${items.map(([v,l])=>`<button class="pill" aria-pressed="${String(cur)===String(v)}" data-act="${act}" data-id="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
@@ -749,6 +750,7 @@ document.addEventListener("change",async e=>{
   if(e.target.id==="sf"&&e.target.files[0]) await busy(null,async()=>{ const f=e.target.files[0]; scan.read=await shrink(f,1600,.8); scan.photo=await shrink(f,1000,.6);
     $("#sOut").innerHTML=`<img class="photo" src="${scan.photo.url}" alt="Score sheet photo">`; $("#sRead").disabled=false; },$("#serr"));
   if(e.target.classList.contains("tsel")){ const sel=e.target; sel.className="tsel "+tblCls(sel.value); busy(null,async()=>{ await store.setTable(st.lid,sel.dataset.id,sel.value); toast(sel.value?"Table: "+sel.value:"Table cleared"); }); }
+  if(e.target.id==="myTeamSel") busy(null,async()=>{ await store.setTeamOf(st.lid,me.uid,e.target.value); toast(e.target.value?"Your team: "+tname(e.target.value):"No team"); });
   if(e.target.classList.contains("memTeam")) busy(null,async()=>{ await store.setTeamOf(st.lid,e.target.dataset.id,e.target.value); toast("Team updated"); });
 });
 
