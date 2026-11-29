@@ -86,7 +86,7 @@ function demoStore(){
     async removeMember(id,uid){ const l=L(id); l.members=l.members.filter(x=>x!==uid); l.admins=(l.admins||[]).filter(x=>x!==uid); if(l.teamOf) delete l.teamOf[uid]; save(); },
     async profiles(uids){ const o={}; uids.forEach(u=>o[u]={nickname:S.users[u]?.nickname||"Someone"}); return o; },
     async updateLeague(id,p){ const l=L(id); if(p.code){ delete S.codes[l.code]; S.codes[p.code]=id; p={...p,codeExpiresAt:Date.now()+CODE_TTL}; } Object.assign(l,p); save(); },
-    async saveTeam(id,t){ const tid=t.id||rid(); L(id).teams[tid]={...t,id:tid}; save(); },
+    async saveTeam(id,t){ const tid=t.id||rid(); L(id).teams[tid]={...t,keys:teamKeys(t.players),id:tid}; save(); },
     async deleteTeam(id,tid){ delete L(id).teams[tid]; save(); },
     async createMatches(id,list){ list.forEach(m=>{ const mid=rid(); L(id).matches[mid]={...m,id:mid,status:"scheduled"}; }); save(); },
     async deleteMatch(id,mid){ delete L(id).matches[mid]; save(); },
@@ -101,7 +101,7 @@ function demoStore(){
     async importSetup(id,imp){ doImport(L(id),imp); save(); },
   };
   function doImport(l,imp){ const map={};
-    imp.teams.forEach(t=>{ const tid=rid(); map[t.key]=tid; const {key,...r}=t; l.teams[tid]={...r,id:tid}; });
+    imp.teams.forEach(t=>{ const tid=rid(); map[t.key]=tid; const {key,...r}=t; l.teams[tid]={...r,keys:teamKeys(r.players),id:tid}; });
     imp.matches.forEach(m=>{ const mid=rid(); l.matches[mid]={week:m.week,date:m.date,rotation:m.rotation,home:map[m.homeKey],away:map[m.awayKey],id:mid,status:"scheduled"}; });
     l.calendar=imp.calendar; }
   function seed(uid){
@@ -111,6 +111,8 @@ function demoStore(){
   }
   return api;
 }
+// lower-case names (full and first word) so the app and the security rules can match a nickname to a team
+const teamKeys=pl=>[...new Set((pl||[]).flatMap(p=>{ const k=String(p||"").toLowerCase().trim().replace(/\s+/g," "); return k?[k,k.split(" ")[0]]:[]; }))];
 const pick=m=>({home:m.home,away:m.away,hs:m.hs??null,as:m.as??null,hg:m.hg??null,ag:m.ag??null,status:m.status||"scheduled"});
 
 /* ---------- LIVE store (Firebase) ---------- */
@@ -166,7 +168,7 @@ async function firebaseStore(cfg){
     async profiles(uids){ const o={}; await Promise.all(uids.map(async u=>{ const s=await getDoc(doc(db,"users",u)); o[u]={nickname:s.data()?.nickname||"Someone"}; })); return o; },
     async updateLeague(id,p){ if(p.code){ const old=(await getDoc(doc(db,"leagues",id))).data(); const exp=Timestamp.fromMillis(Date.now()+CODE_TTL); const b=writeBatch(db); b.update(doc(db,"leagues",id),{...p,codeExpiresAt:exp}); b.set(doc(db,"codes",p.code),{leagueId:id,leagueName:old.name,ownerUid:cur.uid,expiresAt:exp}); if(old.code&&old.code!==p.code) b.delete(doc(db,"codes",old.code)); return b.commit(); }
       return updateDoc(doc(db,"leagues",id),p); },
-    async saveTeam(id,t){ const ref=t.id?doc(db,"leagues",id,"teams",t.id):doc(collection(db,"leagues",id,"teams")); const {id:_,...body}=t; await setDoc(ref,body); },
+    async saveTeam(id,t){ const ref=t.id?doc(db,"leagues",id,"teams",t.id):doc(collection(db,"leagues",id,"teams")); const {id:_,...body}=t; await setDoc(ref,{...body,keys:teamKeys(body.players)}); },
     async deleteTeam(id,tid){ await deleteDoc(doc(db,"leagues",id,"teams",tid)); },
     async createMatches(id,arr){ for(let i=0;i<arr.length;i+=400){ const b=writeBatch(db); arr.slice(i,i+400).forEach(m=>b.set(doc(collection(db,"leagues",id,"matches")),{...m,status:"scheduled"})); await b.commit(); } },
     async deleteMatch(id,mid){ await deleteDoc(doc(db,"leagues",id,"matches",mid)); },
@@ -182,7 +184,7 @@ async function firebaseStore(cfg){
     async savePhoto(id,dataUrl){ const ref=doc(collection(db,"leagues",id,"photos")); await setDoc(ref,{data:dataUrl,by:cur.uid,at:Date.now()}); return ref.id; },
     async getPhoto(id,pid){ const s=await getDoc(doc(db,"leagues",id,"photos",pid)); return s.data()||null; },
     async importSetup(id,imp){ const map={}, b=writeBatch(db);
-      imp.teams.forEach(t=>{ const ref=doc(collection(db,"leagues",id,"teams")); map[t.key]=ref.id; const {key,...r}=t; b.set(ref,r); });
+      imp.teams.forEach(t=>{ const ref=doc(collection(db,"leagues",id,"teams")); map[t.key]=ref.id; const {key,...r}=t; b.set(ref,{...r,keys:teamKeys(r.players)}); });
       imp.matches.forEach(m=>b.set(doc(collection(db,"leagues",id,"matches")),{week:m.week,date:m.date,rotation:m.rotation,home:map[m.homeKey],away:map[m.awayKey],status:"scheduled"}));
       b.update(doc(db,"leagues",id),{calendar:imp.calendar}); await b.commit(); },
   };
@@ -338,6 +340,18 @@ function eff(m){ const s=m.status||"scheduled"; if(s==="played"||s==="final") re
 const counted=m=>m.hs!=null&&m.as!=null&&(eff(m)==="official"||eff(m)==="auto");
 const inMatch=m=>{ const t=myTeam(); return !!t&&(m.home===t||m.away===t); };
 const canEnter=m=>{ if(isAdmin()) return true; if(!inMatch(m)) return false; const e=eff(m); return e==="scheduled"||e==="disputed"||(e==="pending"&&m.enteredTeam===myTeam()); };
+// teams whose roster has this name: full name first, else first name (two matches = ask)
+function teamsFor(name){ const k=String(name||"").toLowerCase().trim().replace(/\s+/g," "); if(!k) return [];
+  const has=x=>st.teams.filter(t=>(t.keys||teamKeys(t.players)).includes(x)).map(t=>t.id);
+  const a=has(k); return a.length?a:has(k.split(" ")[0]); }
+function autoTeam(){
+  if(!me||!st.league||!st.teams.length||myTeam()||!(st.league.members||[]).includes(me.uid)||st.autoTried===st.lid+me.uid) return;
+  const ids=teamsFor(me.nickname); if(!ids.length) return;
+  if(ids.length>1){ if(st.teamAsk?.join()!==ids.join()){ st.teamAsk=ids; render(); } return; }
+  st.autoTried=st.lid+me.uid; store.setTeamOf(st.lid,me.uid,ids[0]).then(()=>toast(`Welcome! We found you on ${tname(ids[0])}.`)).catch(e=>console.warn("auto team",e));
+}
+function fixKeys(){ if(!realAdmin()||!st.teams.length||st.keysFixed===st.lid) return; st.keysFixed=st.lid;
+  st.teams.filter(t=>!t.keys||t.keys.join()!==teamKeys(t.players).join()).forEach(t=>store.saveTeam(st.lid,t).catch(()=>{})); }
 const canAnswer=m=>eff(m)==="pending"&&inMatch(m)&&m.enteredTeam!==myTeam();
 async function ensureProfiles(uids){ const miss=[...new Set(uids.filter(u=>u&&!st.profiles[u]))]; if(!miss.length) return; Object.assign(st.profiles,await store.profiles(miss)); render(); }
 const matchUids=()=>st.matches.flatMap(m=>[m.enteredBy,m.confirmedBy,m.disputedBy,m.updatedBy,m.draftBy]);
@@ -416,6 +430,7 @@ function leagueView(){
   ${realAdmin()?`<div class="orgbar"><button class="btn sm ${orgMode?"on":""}" data-act="orgMode">Organizer mode: ${orgMode?"ON":"OFF"}</button><small style="color:var(--mute)">${orgMode?"You can edit every game and the league.":"You act as a player: only your team's games."}</small></div>`:""}
   ${realAdmin()?`<div class="orgbar"><label for="myTeamSel" style="margin:0;font-size:14px">Your team:</label>${teamSelect("myTeamSel",me.uid,t||"").replace('<select ','<select id="myTeamSel" style="width:auto;min-height:36px" ')}</div>`:""}
   <p style="margin:0;font-size:14px;color:var(--mute)">${realAdmin()?"You're the organizer"+(t?"":" · pick your team above to enter your own games"):"Player"}${!realAdmin()&&t?` · Your team: <b>${esc(tname(t))}</b>`:!realAdmin()?" · Not linked to a team yet":""}</p>
+  ${st.teamAsk&&!t?`<div class="card att" style="margin-top:10px"><h3>Which one is your team?</h3><p style="margin:0 0 8px;font-size:14px">The name <b>${esc(me.nickname)}</b> is on more than one team.</p><div class="row">${st.teamAsk.map(id=>`<button class="btn pri" data-act="pickMyTeam" data-id="${esc(id)}">${esc(tname(id))}</button>`).join("")}<button class="btn sm" data-act="pickMyTeam" data-id="">None of these</button></div></div>`:""}
   <div class="tabs" role="tablist">${tabs.map(([k,v])=>`<button class="tab" role="tab" aria-selected="${st.tab===k}" data-act="tab" data-id="${k}">${v}${k==="results"&&att?` <span class="chip live">${att}</span>`:""}</button>`).join("")}</div>${body}`;
 }
 const pills=(cur,items,act="rot")=>`<div class="pills">${items.map(([v,l])=>`<button class="pill" aria-pressed="${String(cur)===String(v)}" data-act="${act}" data-id="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
@@ -505,7 +520,8 @@ function settingsView(adm){
    ${live?`<div class="code">${esc(L.code)}</div><p style="margin:2px 0 0;font-size:14px">Expires in <b id="codeLeft">${esc(left(L.codeExpiresAt))}</b></p>`:`<p style="margin:6px 0;font-size:15px"><b>No active code.</b> Tap New code when someone is ready to join.</p>`}
    <div class="row" style="margin-top:8px"><button class="btn sm pri" data-act="newCode">New code (10 min)</button>${live?`<button class="btn sm" data-act="copyCode">Copy invite</button>`:""}</div>`:`<p style="margin:0">To invite someone, ask the organizer for a code. Codes work for 10 minutes.</p>`}</div>
   ${adm?`<div class="card"><h3>Join requests (${st.requests.length})</h3>${st.requests.length?st.requests.map(r=>`<div class="req"><div><b>${esc(nick(r.uid))}</b> ${r.verified?`<span class="chip final">Email verified</span>`:`<span class="chip">Email not verified</span>`}<br><small style="color:var(--mute)">${esc(r.email||"")} · ${esc(fmtTime(r.at))}</small></div>
-     <div class="row" style="margin-top:6px">${teamSelect("reqTeam",r.uid,"")}<button class="btn sm pri" data-act="approve" data-id="${esc(r.uid)}">Approve</button><button class="btn sm dng" data-act="decline" data-id="${esc(r.uid)}">Decline</button></div></div>`).join(""):`<div class="empty" style="padding:10px">No one waiting.</div>`}</div>`:""}
+     ${(()=>{ const g=teamsFor(nick(r.uid)); return g.length>1?`<small style="color:var(--bad)">This name is on ${g.length} teams: ${esc(g.map(tname).join(", "))}. Pick the right one.</small>`:g.length?`<small class="okm">Found on ${esc(tname(g[0]))}</small>`:""; })()}
+     <div class="row" style="margin-top:6px">${teamSelect("reqTeam",r.uid,teamsFor(nick(r.uid)).length===1?teamsFor(nick(r.uid))[0]:"")}<button class="btn sm pri" data-act="approve" data-id="${esc(r.uid)}">Approve</button><button class="btn sm dng" data-act="decline" data-id="${esc(r.uid)}">Decline</button></div></div>`).join(""):`<div class="empty" style="padding:10px">No one waiting.</div>`}</div>`:""}
   ${adm&&!st.teams.length?`<div class="card"><h3>Load Winter League 26/27</h3><p style="font-size:14px;margin-top:0">Adds the 14 teams and players, the season calendar, the totals from weeks 1–6 (rotations 1 and 2), the tiers, and the rotation 3 schedule (weeks 7–9).</p><button class="btn pri" data-act="importWinter">Load the data</button></div>`:""}
   ${adm?`<form class="card" id="specF"><h3>Specialty game rules</h3><p style="font-size:14px;margin-top:0">Write or paste the rules for each specialty game. Players see them here and inside the score sheet. You can change them any time.</p>
    ${SPEC_TYPES.map(([c,n],k)=>`<label for="sr_${c}">${k+1}. ${esc(n)}</label><textarea id="sr_${c}" class="rta" data-c="${c}" rows="4" maxlength="4000" placeholder="Rules for ${esc(n)}…">${esc(L.specRules?.[c]||"")}</textarea>`).join("")}
@@ -695,11 +711,11 @@ function matchTeam(n){ const k=norm(n); return st.teams.find(t=>norm(t.name)===k
 /* ---------- league subscriptions ---------- */
 function openLeague(id){
   st.unsubs.forEach(u=>u()); st.unsubs=[]; st.lid=id; st.view="league"; st.tab=location.hash.slice(1)||"standings"; if(!["standings","results","players","teams","league"].includes(st.tab)) st.tab="standings";
-  st.league=null; st.teams=[]; st.matches=[]; st.requests=[];
+  st.league=null; st.teams=[]; st.matches=[]; st.requests=[]; st.teamAsk=null;
   let reqOn=false;
-  st.unsubs.push(store.watchLeague(id,l=>{ if(!l){ st.view="home"; return render(); } st.league=l; render(); ensureProfiles(l.members||[]);
+  st.unsubs.push(store.watchLeague(id,l=>{ if(!l){ st.view="home"; return render(); } st.league=l; render(); ensureProfiles(l.members||[]); autoTeam(); fixKeys();
     if(realAdmin()&&!reqOn){ reqOn=true; st.unsubs.push(store.watchRequests(id,r=>{ st.requests=r; render(); ensureProfiles(r.map(x=>x.uid)); })); } }));
-  st.unsubs.push(store.watchTeams(id,t=>{ st.teams=t; render(); }));
+  st.unsubs.push(store.watchTeams(id,t=>{ st.teams=t; render(); autoTeam(); fixKeys(); }));
   st.unsubs.push(store.watchMatches(id,m=>{ st.matches=m; render(); ensureProfiles(matchUids()); }));
   if(st.pending[id]) store.clearPending(id).catch(()=>{});
   try{ localStorage.setItem("ofm.last",id); }catch{}
@@ -773,6 +789,8 @@ document.addEventListener("click",async e=>{
   if(act==="prot"){ st.prot=id; render(); }
   if(act==="swapSides"){ const x=readSheetForm(); [x.t1,x.t2]=[x.t2,x.t1]; [x.l1,x.l2]=[x.l2,x.l1]; sheetForm(shState.m,{...(shState.pre||{}),sheet:x,keep:1}); }
   if(act==="hist") showHist(id);
+  if(act==="pickMyTeam"){ st.autoTried=st.lid+me.uid; st.teamAsk=null; if(!id){ render(); toast("The organizer will link you to your team."); return; }
+    busy(el,async()=>{ await store.setTeamOf(st.lid,me.uid,id); render(); toast("Your team: "+tname(id)); }); }
   if(act==="check"){ const m=st.matches.find(x=>x.id===id); if(m) sheetForm(m,{view:1}); }
   if(act==="orgMode"){ orgMode=!orgMode; try{ localStorage.setItem("ofm.org",orgMode?"1":"0"); }catch{} render(); toast(orgMode?"Organizer mode ON":"Organizer mode OFF: you act as a player"); }
   if(act==="saveDraft"){ const sh=readSheetForm(); keepLocal(sh); const m=shState.m; const mark=()=>{ el.classList.add("ok"); el.textContent="✓"; setTimeout(()=>{ if(el.isConnected){ el.textContent="💾"; } },1500); };
