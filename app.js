@@ -265,7 +265,7 @@ async function readSheet(blob,teamNames){
   const prompt=`This is a photo of an Ottawa foosball league score sheet (one match between Team 1 on the LEFT and Team 2 on the RIGHT).
 Known teams and their players: ${JSON.stringify(teamNames)}. The "Team 1"/"Team 2" line holds the captain's first name; Player 1-3 lines hold first names (crossed-out names are replaced by the name written next to them).
 Sections, top to bottom. Each game has a Goals box for each team (ignore the Points boxes; they are worked out later):
-1. "Specialty: 5-Bar Wars, FSO or GW": 3 rows. Left rows are Team 1 Player 1,2,3; right rows are Team 2 Player 2,3,1. Row i left plays row i right. The game type (GW, FSO or 5BW/5-Bar) is handwritten in the middle column.
+1. "Specialty: 5-Bar Wars, FSO or GW": 3 rows. Left rows are Team 1 Player 1,2,3; right rows are Team 2 Player 2,3,1. Row i left plays row i right. The game type is handwritten in the middle column: GW = Goalie War, 5B/5-Bar = 5-Bar Pass (answer "5BW"), FSO = Forward Shootout.
 2. "Roto Doubles": 1 game.
 3. "Singles": 3 rows, Player 1 v Player 1, 2 v 2, 3 v 3.
 4. "Roto 2 Ball Rollerball": 1 game.
@@ -481,6 +481,9 @@ function settingsView(adm){
   ${adm?`<div class="card"><h3>Join requests (${st.requests.length})</h3>${st.requests.length?st.requests.map(r=>`<div class="req"><div><b>${esc(nick(r.uid))}</b> ${r.verified?`<span class="chip final">Email verified</span>`:`<span class="chip">Email not verified</span>`}<br><small style="color:var(--mute)">${esc(r.email||"")} · ${esc(fmtTime(r.at))}</small></div>
      <div class="row" style="margin-top:6px">${teamSelect("reqTeam",r.uid,"")}<button class="btn sm pri" data-act="approve" data-id="${esc(r.uid)}">Approve</button><button class="btn sm dng" data-act="decline" data-id="${esc(r.uid)}">Decline</button></div></div>`).join(""):`<div class="empty" style="padding:10px">No one waiting.</div>`}</div>`:""}
   ${adm&&!st.teams.length?`<div class="card"><h3>Load Winter League 26/27</h3><p style="font-size:14px;margin-top:0">Adds the 14 teams and players, the season calendar, the totals from weeks 1–6 (rotations 1 and 2), the tiers, and the rotation 3 schedule (weeks 7–9).</p><button class="btn pri" data-act="importWinter">Load the data</button></div>`:""}
+  ${adm?`<form class="card" id="specF"><h3>Specialty game rules</h3><p style="font-size:14px;margin-top:0">Write or paste the rules for each specialty game. Players see them here and inside the score sheet. You can change them any time.</p>
+   ${SPEC_TYPES.map(([c,n],k)=>`<label for="sr_${c}">${k+1}. ${esc(n)}</label><textarea id="sr_${c}" class="rta" data-c="${c}" rows="4" maxlength="4000" placeholder="Rules for ${esc(n)}…">${esc(L.specRules?.[c]||"")}</textarea>`).join("")}
+   <p><button class="btn pri">Save rules</button></p></form>`:`<div class="card"><h3>Specialty game rules</h3>${specRulesHtml()||`<div class="empty" style="padding:10px">The organizer hasn't added rules yet.</div>`}</div>`}
   <div class="card"><h3>Members (${mem.length})</h3>${mem.map(u=>`<div class="req"><div><b>${esc(nick(u))}</b> <small style="color:var(--mute)">${u===L.ownerUid?"Organizer":(L.admins||[]).includes(u)?"Co-organizer":"Player"}</small>${!adm?`<br><small>${L.teamOf?.[u]?esc(tname(L.teamOf[u])):"No team"}</small>`:""}</div>
    ${adm?`<div class="row" style="margin-top:6px">${teamSelect("memTeam",u,L.teamOf?.[u]||"")}${u!==L.ownerUid&&u!==me.uid?`<button class="btn sm" data-act="admin" data-id="${esc(u)}">${(L.admins||[]).includes(u)?"Remove co-org":"Make co-org"}</button><button class="btn sm dng" data-act="kick" data-id="${esc(u)}">Remove</button>`:""}</div>`:""}</div>`).join("")}</div>
   ${adm?`<form class="card" id="setF"><h3>League settings</h3><label for="sn">League name</label><input id="sn" value="${esc(L.name)}" maxlength="60" required>
@@ -543,6 +546,11 @@ function rotationSchedule(r){
 /* ---------- league-night score sheet ---------- */
 // Layout follows the paper sheet. Pairings: specialty T1 P1-P2-P3 vs T2 P2-P3-P1; singles P1-P1 etc.
 const SPEC_OPP=[1,2,0];
+// specialty games: code stored in results -> name shown
+const SPEC_TYPES=[["GW","Goalie War"],["5BW","5-Bar Pass"],["FSO","Forward Shootout"]];
+const specName=c=>(SPEC_TYPES.find(x=>x[0]===c)||[c,c])[1];
+const specRulesHtml=()=>{ const R=st.league?.specRules||{}; const any=SPEC_TYPES.some(([c])=>R[c]);
+  return any?SPEC_TYPES.filter(([c])=>R[c]).map(([c,n])=>`<div class="rule"><b>${esc(n)}</b><div class="rtxt">${esc(R[c])}</div></div>`).join(""):""; };
 const DBL={a:{t1:[[0,2],[0,1],[1,2]],t2:[[0,1],[0,2],[1,2]]}, b:{t1:[[0,1],[1,2],[0,2]],t2:[[1,2],[0,1],[0,2]]}};
 // which side starts with the ball (the darker boxes on the paper): 1 = Team 1, 2 = Team 2
 const SERVE={rd:2, sg:[1,2,1], da:1, db:2};
@@ -574,8 +582,9 @@ function sheetForm(m,pre){
    <datalist id="dl1">${roster(s.t1).map(p=>`<option value="${esc(p)}">`).join("")}</datalist><datalist id="dl2">${roster(s.t2).map(p=>`<option value="${esc(p)}">`).join("")}</datalist>
    <div class="two">${[1,2].map(sd=>`<div>${[0,1,2].map(i=>`<label for="l${sd}${i}">Player ${i+1}</label><input id="l${sd}${i}" class="lp" data-k="l${sd}.${i}" list="dl${sd}" maxlength="30" value="${v(s["l"+sd][i])}">`).join("")}</div>`).join("")}</div>
    <p style="font-size:13px;color:var(--mute);margin:8px 0 0">Type the goals of each game; points are worked out for you. ${BALL} and the darker box = team that starts with the ball.</p>
-   <div class="sg-h">Specialty: 5-Bar Wars, FSO or GW <small>coin flip decides game, loser serves</small></div>
-   ${s.spec.map((x,i)=>`<div class="sg-row"><div class="sg-l">${nm(1,i)} v ${nm(2,SPEC_OPP[i])} <select data-k="spec.${i}.type" aria-label="Game">${["GW","FSO","5BW"].map(o=>`<option ${x.type===o?"selected":""}>${o}</option>`).join("")}</select></div>${gi(`spec.${i}.g1`,x.g1)}<span class="sg-vs">–</span>${gi(`spec.${i}.g2`,x.g2)}<div class="sg-r"></div></div>`).join("")}
+   <div class="sg-h">Specialty: Goalie War, 5-Bar Pass or Forward Shootout <small>coin flip decides game, loser serves</small></div>
+   ${specRulesHtml()?`<details class="rules"><summary>Specialty game rules</summary>${specRulesHtml()}</details>`:adm?`<p style="font-size:13px;color:var(--mute);margin:2px 0">Tip: add the specialty game rules in the League tab.</p>`:""}
+   ${s.spec.map((x,i)=>`<div class="sg-row"><div class="sg-l">${nm(1,i)} v ${nm(2,SPEC_OPP[i])} <select class="spsel" data-k="spec.${i}.type" aria-label="Specialty game">${SPEC_TYPES.map(([c,n],k)=>`<option value="${c}" ${x.type===c?"selected":""}>${k+1}. ${n}</option>`).join("")}</select></div>${gi(`spec.${i}.g1`,x.g1)}<span class="sg-vs">–</span>${gi(`spec.${i}.g2`,x.g2)}<div class="sg-r"></div></div>`).join("")}
    <div class="sg-h">Roto Doubles</div>${row("Team game","rd",s.rd,SERVE.rd)}
    <div class="sg-h">Singles</div>${s.sg.map((x,i)=>row(`${nm(1,i)} v ${nm(2,i)}`,`sg.${i}`,x,SERVE.sg[i])).join("")}
    <div class="sg-h">Roto 2 Ball Rollerball <small>win by 2 up to 9, in/out goals don't count</small></div>${row("Team game","rb",s.rb,0)}
@@ -621,7 +630,7 @@ function playersView(){
   const wl=(w,l)=>w+l?`${w}–${l}`:"–";
   return pills(rot,[["","Season"],...rotations().map(n=>[n,"Rotation "+n+(n===cr?" (now)":"")])],"prot")+
   `<div class="card scroll">${r.length?`<table class="ptab"><thead><tr><th>#</th><th>Player</th><th>Win %</th><th>Singles</th><th>Specialty</th><th>Doubles</th><th class="hm">Goals</th><th>+/-</th></tr></thead><tbody>
-   ${r.map((p,i)=>`<tr class="${i===0?"lead":""}"><td class="num">${i+1}</td><td><b>${esc(p.name)}</b><br><small style="color:var(--mute)">${esc(p.teams)}${Object.keys(p.types).length?" · "+esc(Object.entries(p.types).map(([t,x])=>`${t} ${x.w}–${x.l}`).join(", ")):""}</small></td><td class="num pts">${Math.round(p.pct*100)}%</td><td class="num">${wl(p.sw,p.sl)}</td><td class="num">${wl(p.pw,p.pl)}</td><td class="num">${wl(p.dw,p.dl)}</td><td class="num hm">${p.gf}–${p.ga}</td><td class="num">${p.gf-p.ga>0?"+":""}${p.gf-p.ga}</td></tr>`).join("")}</tbody></table>
+   ${r.map((p,i)=>`<tr class="${i===0?"lead":""}"><td class="num">${i+1}</td><td><b>${esc(p.name)}</b><br><small style="color:var(--mute)">${esc(p.teams)}${Object.keys(p.types).length?" · "+esc(Object.entries(p.types).map(([t,x])=>`${specName(t)} ${x.w}–${x.l}`).join(", ")):""}</small></td><td class="num pts">${Math.round(p.pct*100)}%</td><td class="num">${wl(p.sw,p.sl)}</td><td class="num">${wl(p.pw,p.pl)}</td><td class="num">${wl(p.dw,p.dl)}</td><td class="num hm">${p.gf}–${p.ga}</td><td class="num">${p.gf-p.ga>0?"+":""}${p.gf-p.ga}</td></tr>`).join("")}</tbody></table>
    <p style="font-size:13px;color:var(--mute);margin:10px 0 0">Wins–losses per game, from official results entered with the full score sheet. Roto doubles and rollerball are team games and count only for the team. Subs show under their own name.</p>`:`<div class="empty">No player stats yet. They appear when results are entered (or scanned) with the full score sheet.</div>`}</div>`;
 }
 
@@ -691,6 +700,7 @@ document.addEventListener("submit",async e=>{
     const extra={}; if(shState.photo) extra.photoId=await store.savePhoto(st.lid,shState.photo);
     await store.writeMatch(st.lid,m?.id||null,{...base,...enterPatch(hs,as,hg,ag),sheet:sh,...extra},shState.photo?"scan":"manual"); close();
     toast(adm?"Official result saved":"Saved. Waiting for the other team to confirm."); },$("#sherr"));
+  if(f.id==="specF") return busy(b,async()=>{ const R={}; document.querySelectorAll("#specF .rta").forEach(x=>{ R[x.dataset.c]=x.value.trim(); }); await store.updateLeague(st.lid,{specRules:R}); toast("Rules saved"); });
   if(f.id==="rnF") return busy(b,async()=>{ await store.setAppName($("#an").value.trim()); close(); toast("App renamed"); },$("#rerr"));
 });
 
