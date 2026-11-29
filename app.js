@@ -629,7 +629,7 @@ function sheetForm(m,pre){
    ${m?.week?`<p style="margin:0;color:var(--mute)">Week ${esc(m.week)}${m.date?" · "+esc(fmtDate(m.date)):""}</p>`:`<label for="shw">Week (optional)</label><input id="shw" type="number" min="1" max="99" inputmode="numeric" value="${v(pre?.week)}">`}
    <div class="two" style="margin-top:8px"><div><label>Team 1</label><select id="sht1" ${lock?"disabled":""}>${teamOpts(s.t1)}</select></div><div><label>Team 2</label><select id="sht2" ${lock?"disabled":""}>${teamOpts(s.t2)}</select></div></div>
    ${!lock?`<p style="margin:4px 0 0"><a class="lnk" data-act="swapSides">Swap Team 1 / Team 2</a> if the paper has them the other way round.</p>`:""}
-   <div class="two">${[1,2].map(sd=>`<div>${[0,1,2].map(i=>`<label for="l${sd}${i}">Player ${i+1}</label><div class="psel"><select id="l${sd}${i}" class="lp" data-k="l${sd}.${i}">${playerOpts(roster(s["t"+sd]),s["l"+sd][i])}</select><button type="button" class="pen" data-act="subName" data-id="l${sd}${i}" aria-label="Write a different name (sub)">✏️</button></div>`).join("")}</div>`).join("")}</div>
+   <div class="two">${[1,2].map(sd=>`<div>${[0,1,2].map(i=>`<label for="l${sd}${i}">Player ${i+1}</label><div class="psel"><select id="l${sd}${i}" class="lp" data-k="l${sd}.${i}" data-prev="${v(s["l"+sd][i])}">${playerOpts(roster(s["t"+sd]),s["l"+sd][i])}</select><button type="button" class="pen" data-act="subName" data-id="l${sd}${i}" aria-label="Write a different name (sub)">✏️</button></div>`).join("")}</div>`).join("")}</div>
    <p style="font-size:13px;color:var(--mute);margin:8px 0 0">Type the goals of each game; points are worked out for you. ${BALL} and the darker box = team that starts with the ball.</p>
    <div class="sg-h">Specialty: Goalie War, 5-Bar Pass or Forward Shootout <small>coin flip decides game, loser serves</small></div>
    ${specRulesHtml()?`<details class="rules"><summary>Specialty game rules</summary>${specRulesHtml()}</details>`:adm?`<p style="font-size:13px;color:var(--mute);margin:2px 0">Tip: add the specialty game rules in the League tab.</p>`:""}
@@ -652,7 +652,7 @@ const dKey=m=>`ofm.draft.${st.lid}.${m?.id||"new"}`;
 const localDraft=m=>{ try{ const x=JSON.parse(localStorage.getItem(dKey(m))); return x&&x.sheet&&(!m?.enteredAt||x.at>m.enteredAt)?x.sheet:null; }catch{ return null; } };
 const keepLocal=sh=>{ try{ localStorage.setItem(dKey(shState.m),JSON.stringify({at:Date.now(),sheet:sh})); }catch{} };
 const playerOpts=(ro,cur)=>{ const names=[...ro.filter(Boolean)]; if(cur&&!names.includes(cur)) names.push(cur);
-  return `<option value="">– Player –</option>`+names.map(n=>`<option value="${esc(n)}" ${n===cur?"selected":""}>${esc(n)}${ro.includes(n)?"":" (sub)"}</option>`).join(""); };
+  return `<option value="">– Player –</option><option value="__sub__">➕ Sub (type a name for tonight)</option>`+names.map(n=>`<option value="${esc(n)}" ${n===cur?"selected":""}>${esc(n)}${ro.includes(n)?"":" (sub)"}</option>`).join(""); };
 function readSheetForm(){
   const s=JSON.parse(JSON.stringify(shState.sheet));
   document.querySelectorAll("#shF [data-k]").forEach(el=>{ const p=el.dataset.k.split("."); let o=s; for(let i=0;i<p.length-1;i++) o=o[p[i]]; const k=p[p.length-1]; o[k]=el.classList.contains("gi")?(el.value===""?null:+el.value):el.value.trim(); });
@@ -765,6 +765,10 @@ document.addEventListener("change",async e=>{
   if(e.target.id==="sht1"||e.target.id==="sht2"){ const x=readSheetForm(); const ro=id=>(st.teams.find(t=>t.id===id)?.players||[]); if(e.target.id==="sht1") x.l1=[0,1,2].map(i=>ro(x.t1)[i]||""); else x.l2=[0,1,2].map(i=>ro(x.t2)[i]||""); sheetForm(shState.m,{...(shState.pre||{}),sheet:x,keep:1}); return; }
   if(e.target.id==="sf"&&e.target.files[0]) await busy(null,async()=>{ const f=e.target.files[0]; scan.read=await shrink(f,1600,.8); scan.photo=await shrink(f,1000,.6);
     $("#sOut").innerHTML=`<img class="photo" src="${scan.photo.url}" alt="Score sheet photo">`; $("#sRead").disabled=false; },$("#serr"));
+  if(e.target.classList.contains("lp")){ const sel=e.target;
+    if(sel.value==="__sub__"){ const n=(prompt("Sub's name for tonight:","")||"").trim().slice(0,30);
+      if(n){ if(![...sel.options].some(o=>o.value===n)) sel.add(new Option(n+" (sub)",n)); sel.value=n; } else sel.value=sel.dataset.prev||""; }
+    sel.dataset.prev=sel.value; sheetLive(); }
   if(e.target.classList.contains("tsel")){ const sel=e.target; sel.className="tsel "+tblCls(sel.value); busy(null,async()=>{ await store.setTable(st.lid,sel.dataset.id,sel.value); toast(sel.value?"Table: "+sel.value:"Table cleared"); }); }
   if(e.target.id==="myTeamSel") busy(null,async()=>{ await store.setTeamOf(st.lid,me.uid,e.target.value); toast(e.target.value?"Your team: "+tname(e.target.value):"No team"); });
   if(e.target.classList.contains("memTeam")) busy(null,async()=>{ await store.setTeamOf(st.lid,e.target.dataset.id,e.target.value); toast("Team updated"); });
