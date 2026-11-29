@@ -42,11 +42,12 @@ service cloud.firestore {
         && resource.data.ownerUid in request.resource.data.members;
       allow delete: if signedIn() && resource.data.ownerUid == uid();
 
-      // Join requests: you must know the current code; the organizer approves.
+      // Join requests: you must use the current code within its 10 minutes; the organizer approves.
       match /requests/{u} {
         allow read: if signedIn() && (uid() == u || isAdmin(lid));
         allow create, update: if signedIn() && uid() == u && request.resource.data.uid == u
           && request.resource.data.code == league(lid).code
+          && request.time < league(lid).codeExpiresAt
           && request.resource.data.email == request.auth.token.email
           && request.resource.data.verified == request.auth.token.email_verified;
         allow delete: if signedIn() && (uid() == u || isAdmin(lid));
