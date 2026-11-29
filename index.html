@@ -69,6 +69,11 @@ dialog::backdrop{background:rgba(0,0,0,.6)}.dlg{padding:18px;overflow-y:auto;max
 .pill[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .night{font-size:14px;color:var(--mute);padding:8px 0;border-bottom:1px dashed var(--line)}.night.past{opacity:.6}.wk.now::after{content:" · tonight";color:var(--pink)}
 .sn{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto minmax(0,1fr) minmax(0,1fr) 36px;gap:6px;align-items:center;margin-top:6px}.sn span{font-size:12px;color:var(--mute)}
+.chip.bad{background:var(--bad);color:#fff;border-color:var(--bad)}
+.meta.acts{gap:10px 14px;align-items:center;margin-top:2px}.meta.acts .btn{text-decoration:none}
+.match.pending{background:color-mix(in srgb,var(--pink) 8%,transparent)}.match.disputed{background:color-mix(in srgb,var(--bad) 8%,transparent)}
+.req{padding:10px 0;border-bottom:1px solid var(--line)}.req select{width:auto;min-width:150px;flex:1}
+.att{border:2px solid var(--pink)}
 .empty{color:var(--mute);text-align:center;padding:24px 8px}
 @media(max-width:600px){.who{display:none}.logos img{height:40px}.score{min-width:70px;font-size:22px}th.hm,td.hm{display:none}}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
@@ -106,52 +111,66 @@ const fmtDate = s => s ? new Date(s+"T12:00").toLocaleDateString("en-CA",{weekda
 const nextWed = () => { const d=new Date(); d.setDate(d.getDate()+((3-d.getDay()+7)%7||7)); return d.toISOString().slice(0,10); };
 
 /* ---------- TEST MODE store (this device only) ---------- */
+const NOW="__now__";
 function demoStore(){
-  const KEY="ofm.demo.v1", subs=new Set();
+  const KEY="ofm.demo.v2", subs=new Set();
   let ch; try{ ch=new BroadcastChannel("ofm"); ch.onmessage=()=>fire(); }catch{}
   const load=()=>{ try{ return JSON.parse(localStorage.getItem(KEY))||null; }catch{ return null; } };
   let S=load()||{users:{},session:null,leagues:{},codes:{},photos:{},appName:null};
   const save=()=>{ try{ localStorage.setItem(KEY,JSON.stringify(S)); }catch(e){ toast("Phone storage full: photo not kept"); } try{ch?.postMessage(1)}catch{} fire(); };
   const fire=()=>{ S=load()||S; subs.forEach(f=>f()); };
   const sub=f=>{ subs.add(f); setTimeout(f); return ()=>subs.delete(f); };
-  const me=()=>S.session&&S.users[S.session]?{uid:S.session,...S.users[S.session]}:null;
+  const me=()=>S.session&&S.users[S.session]?{uid:S.session,emailVerified:true,...S.users[S.session]}:null;
   const L=id=>S.leagues[id];
-  const nickTaken=(n,uid)=>Object.entries(S.users).some(([k,u])=>k!==uid&&u.nickname.toLowerCase()===n.toLowerCase());
+  const nickTaken=n=>Object.values(S.users).some(u=>u.nickname.toLowerCase()===n.toLowerCase());
+  const fill=o=>{ const r={}; for(const k in o) r[k]=o[k]===NOW?Date.now():o[k]; return r; };
+  const strip=l=>{ const {teams,matches,history,requests,...r}=l; return r; };
   const api={
     mode:"test",
     onAuth(cb){ return sub(()=>cb(me())); },
     async register(email,pw,nick){
       if(Object.values(S.users).some(u=>u.email===email)) throw Error("That email is already registered.");
       if(nickTaken(nick)) throw Error("That nickname is taken.");
-      const uid=rid(); S.users[uid]={email,pw,nickname:nick}; S.session=uid;
+      const uid=rid(); S.users[uid]={email,pw,nickname:nick,pending:{}}; S.session=uid;
       if(!Object.keys(S.leagues).length) seed(uid);
       save();
     },
     async login(email,pw){ const e=Object.entries(S.users).find(([k,u])=>u.email===email&&u.pw===pw); if(!e) throw Error("Wrong email or password."); S.session=e[0]; save(); },
     async logout(){ S.session=null; save(); },
     async resetPassword(){ throw Error("Password reset works in the live version (sends an email)."); },
+    async resendVerify(){},
     async testUsers(){ return Object.entries(S.users).map(([uid,u])=>({uid,nickname:u.nickname,email:u.email})); },
     async switchTo(uid){ S.session=uid; save(); },
     watchAppName(cb){ return sub(()=>cb(S.appName)); },
     async setAppName(n){ S.appName=n; save(); },
     watchMyLeagues(cb){ return sub(()=>{ const u=me(); cb(u?Object.values(S.leagues).filter(l=>l.members.includes(u.uid)).map(strip):[]); }); },
+    watchPending(cb){ return sub(()=>{ const u=me(); cb(u?{...(S.users[u.uid].pending||{})}:{}); }); },
+    async clearPending(lid){ const u=me(); if(u&&S.users[u.uid].pending) { delete S.users[u.uid].pending[lid]; save(); } },
     async createLeague(name){ const u=me(); const id=rid(); const code=mkCode();
-      S.leagues[id]={id,name,code,ownerUid:u.uid,admins:[u.uid],members:[u.uid],ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now(),teams:{},matches:{},history:{}}; S.codes[code]=id; save(); return id; },
-    async joinLeague(code){ const id=S.codes[code.toUpperCase().trim()]; if(!id) throw Error("No league with that code."); const l=L(id); if(!l.members.includes(me().uid)) l.members.push(me().uid); save(); return id; },
+      S.leagues[id]={id,name,code,ownerUid:u.uid,admins:[u.uid],members:[u.uid],teamOf:{},ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now(),teams:{},matches:{},history:{},requests:{}}; S.codes[code]=id; save(); return id; },
+    async joinLeague(code){ const id=S.codes[code.toUpperCase().trim()]; if(!id) throw Error("No league with that code."); const l=L(id), u=me();
+      if(l.members.includes(u.uid)) return {id,member:true};
+      (l.requests=l.requests||{})[u.uid]={uid:u.uid,email:u.email,verified:true,at:Date.now()};
+      (S.users[u.uid].pending=S.users[u.uid].pending||{})[id]=l.name; save(); return {id,member:false}; },
     watchLeague(id,cb){ return sub(()=>cb(L(id)?strip(L(id)):null)); },
     watchTeams(id,cb){ return sub(()=>cb(L(id)?Object.values(L(id).teams):[])); },
     watchMatches(id,cb){ return sub(()=>cb(L(id)?Object.values(L(id).matches):[])); },
+    watchRequests(id,cb){ return sub(()=>cb(L(id)?Object.values(L(id).requests||{}):[])); },
+    async approve(id,uid,team){ const l=L(id); if(!l.members.includes(uid)) l.members.push(uid); l.teamOf=l.teamOf||{}; if(team) l.teamOf[uid]=team; delete l.requests[uid]; save(); },
+    async decline(id,uid){ delete L(id).requests[uid]; const p=S.users[uid]?.pending; if(p) delete p[id]; save(); },
+    async setTeamOf(id,uid,team){ const l=L(id); l.teamOf=l.teamOf||{}; if(team) l.teamOf[uid]=team; else delete l.teamOf[uid]; save(); },
+    async removeMember(id,uid){ const l=L(id); l.members=l.members.filter(x=>x!==uid); l.admins=(l.admins||[]).filter(x=>x!==uid); if(l.teamOf) delete l.teamOf[uid]; save(); },
     async profiles(uids){ const o={}; uids.forEach(u=>o[u]={nickname:S.users[u]?.nickname||"Someone"}); return o; },
     async updateLeague(id,p){ const l=L(id); if(p.code){ delete S.codes[l.code]; S.codes[p.code]=id; } Object.assign(l,p); save(); },
     async saveTeam(id,t){ const tid=t.id||rid(); L(id).teams[tid]={...t,id:tid}; save(); },
     async deleteTeam(id,tid){ delete L(id).teams[tid]; save(); },
     async createMatches(id,list){ list.forEach(m=>{ const mid=rid(); L(id).matches[mid]={...m,id:mid,status:"scheduled"}; }); save(); },
     async deleteMatch(id,mid){ delete L(id).matches[mid]; save(); },
-    async saveResult(id,m,source){ const u=me(), l=L(id); const mid=m.id||rid(); const before=l.matches[mid]||null;
-      const after={...(before||{}),...m,id:mid,updatedBy:u.uid,updatedByName:u.nickname,updatedAt:Date.now()}; l.matches[mid]=after;
-      (l.history[mid]=l.history[mid]||[]).push({by:u.uid,byName:u.nickname,at:Date.now(),source,before:before?pick(before):null,after:pick(after)}); save(); return mid; },
+    async writeMatch(id,mid,patch,source){ const u=me(), l=L(id); mid=mid||rid(); const before=l.matches[mid]||null;
+      const after={...(before||{}),...fill(patch),id:mid,updatedBy:u.uid,updatedAt:Date.now()}; l.matches[mid]=after;
+      (l.history[mid]=l.history[mid]||[]).push({by:u.uid,at:Date.now(),source,note:patch.disputeNote||null,before:before?pick(before):null,after:pick(after)}); save(); return mid; },
     async history(id,mid){ return [...(L(id).history[mid]||[])].reverse(); },
-    async savePhoto(id,dataUrl){ const pid=rid(); S.photos[pid]={data:dataUrl,by:me().uid,byName:me().nickname,at:Date.now()}; save(); return pid; },
+    async savePhoto(id,dataUrl){ const pid=rid(); S.photos[pid]={data:dataUrl,by:me().uid,at:Date.now()}; save(); return pid; },
     async getPhoto(id,pid){ return S.photos[pid]||null; },
     async importSetup(id,imp){ doImport(L(id),imp); save(); },
   };
@@ -159,65 +178,77 @@ function demoStore(){
     imp.teams.forEach(t=>{ const tid=rid(); map[t.key]=tid; const {key,...r}=t; l.teams[tid]={...r,id:tid}; });
     imp.matches.forEach(m=>{ const mid=rid(); l.matches[mid]={week:m.week,date:m.date,rotation:m.rotation,home:map[m.homeKey],away:map[m.awayKey],id:mid,status:"scheduled"}; });
     l.calendar=imp.calendar; }
-  const strip=l=>{ const {teams,matches,history,...r}=l; return r; };
   function seed(uid){
     const id=rid(), code=mkCode();
-    S.leagues[id]={id,name:CONFIG.demoLeague,code,ownerUid:uid,admins:[uid],members:[uid],ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now(),teams:{},matches:{},history:{},calendar:[]};
+    S.leagues[id]={id,name:CONFIG.demoLeague,code,ownerUid:uid,admins:[uid],members:[uid],teamOf:{},ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now(),teams:{},matches:{},history:{},requests:{},calendar:[]};
     S.codes[code]=id; doImport(S.leagues[id],winterImport());
   }
   return api;
 }
-const pick=m=>({home:m.home,away:m.away,hs:m.hs??null,as:m.as??null,hg:m.hg??null,ag:m.ag??null,status:m.status});
+const pick=m=>({home:m.home,away:m.away,hs:m.hs??null,as:m.as??null,hg:m.hg??null,ag:m.ag??null,status:m.status||"scheduled"});
 
 /* ---------- LIVE store (Firebase) ---------- */
 async function firebaseStore(cfg){
   const V=CONFIG.firebaseVersion, base=`https://www.gstatic.com/firebasejs/${V}/`;
   const [{initializeApp},A,F]=await Promise.all([import(base+"firebase-app.js"),import(base+"firebase-auth.js"),import(base+"firebase-firestore.js")]);
   const app=initializeApp(cfg), auth=A.getAuth(app), db=F.getFirestore(app);
-  const {doc,collection,getDoc,setDoc,updateDoc,deleteDoc,onSnapshot,query,where,orderBy,getDocs,writeBatch,arrayUnion,arrayRemove,serverTimestamp}=F;
+  const {doc,collection,getDoc,setDoc,updateDoc,deleteDoc,onSnapshot,query,where,orderBy,getDocs,writeBatch,arrayUnion,arrayRemove,serverTimestamp,deleteField,Timestamp}=F;
   let cur=null;
-  const ms=v=>v?.toMillis?v.toMillis():v;
-  const list=s=>s.docs.map(d=>({...d.data(),id:d.id,updatedAt:ms(d.data().updatedAt)}));
+  const plain=o=>{ const r={}; for(const k in o){ const v=o[k]; r[k]=v instanceof Timestamp?v.toMillis():v; } return r; };
+  const list=s=>s.docs.map(d=>({...plain(d.data()),id:d.id}));
+  const fill=o=>{ const r={}; for(const k in o) r[k]=o[k]===NOW?serverTimestamp():o[k]; return r; };
   const api={
     mode:"live", app,
-    onAuth(cb){ return A.onAuthStateChanged(auth,async u=>{ if(!u){cur=null;return cb(null);} const p=await getDoc(doc(db,"users",u.uid)); cur={uid:u.uid,email:u.email,nickname:p.data()?.nickname||u.displayName||"Player"}; cb(cur); }); },
+    onAuth(cb){ return A.onAuthStateChanged(auth,async u=>{ if(!u){cur=null;return cb(null);} const p=await getDoc(doc(db,"users",u.uid)); cur={uid:u.uid,email:u.email,emailVerified:u.emailVerified,nickname:p.data()?.nickname||u.displayName||"Player"}; cb(cur); }); },
     async register(email,pw,nick){
       const key=nick.toLowerCase(); if((await getDoc(doc(db,"nicknames",key))).exists()) throw Error("That nickname is taken.");
       const c=await A.createUserWithEmailAndPassword(auth,email,pw);
       try{ const b=writeBatch(db); b.set(doc(db,"nicknames",key),{uid:c.user.uid}); b.set(doc(db,"users",c.user.uid),{nickname:nick}); await b.commit(); }
       catch(e){ await c.user.delete(); throw Error("That nickname is taken."); }
-      await A.updateProfile(c.user,{displayName:nick}); cur={uid:c.user.uid,email,nickname:nick};
+      await A.updateProfile(c.user,{displayName:nick}); cur={uid:c.user.uid,email,emailVerified:false,nickname:nick};
+      try{ await A.sendEmailVerification(c.user); }catch{}
     },
     async login(email,pw){ await A.signInWithEmailAndPassword(auth,email,pw); },
     async logout(){ await A.signOut(auth); },
     async resetPassword(email){ await A.sendPasswordResetEmail(auth,email); },
+    async resendVerify(){ await A.sendEmailVerification(auth.currentUser); },
     watchAppName(cb){ return onSnapshot(doc(db,"config","app"),s=>cb(s.data()?.name||null),()=>cb(null)); },
     async setAppName(n){ await setDoc(doc(db,"config","app"),{name:n,ownerUid:cur.uid},{merge:true}); },
     watchMyLeagues(cb){ return onSnapshot(query(collection(db,"leagues"),where("members","array-contains",cur.uid)),s=>cb(list(s)),e=>{console.error(e);cb([]);}); },
+    watchPending(cb){ return onSnapshot(doc(db,"users",cur.uid),s=>cb({...(s.data()?.pending||{})}),()=>cb({})); },
+    async clearPending(lid){ await updateDoc(doc(db,"users",cur.uid),{[`pending.${lid}`]:deleteField()}); },
     async createLeague(name){ const ref=doc(collection(db,"leagues")); const code=mkCode(); const b=writeBatch(db);
-      b.set(ref,{name,code,ownerUid:cur.uid,admins:[cur.uid],members:[cur.uid],ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now()});
-      b.set(doc(db,"codes",code),{leagueId:ref.id,ownerUid:cur.uid}); await b.commit(); return ref.id; },
-    async joinLeague(code){ const c=await getDoc(doc(db,"codes",code.toUpperCase().trim())); if(!c.exists()) throw Error("No league with that code.");
-      const id=c.data().leagueId; await updateDoc(doc(db,"leagues",id),{members:arrayUnion(cur.uid),joinCode:code.toUpperCase().trim()}); return id; },
+      b.set(ref,{name,code,ownerUid:cur.uid,admins:[cur.uid],members:[cur.uid],teamOf:{},ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now()});
+      b.set(doc(db,"codes",code),{leagueId:ref.id,leagueName:name,ownerUid:cur.uid}); await b.commit(); return ref.id; },
+    async joinLeague(code){ code=code.toUpperCase().trim(); const c=await getDoc(doc(db,"codes",code)); if(!c.exists()) throw Error("No league with that code.");
+      const id=c.data().leagueId;
+      try{ await auth.currentUser.reload(); await auth.currentUser.getIdToken(true); }catch{}
+      await setDoc(doc(db,"leagues",id,"requests",cur.uid),{uid:cur.uid,code,email:auth.currentUser.email,verified:auth.currentUser.emailVerified,at:Date.now()});
+      await updateDoc(doc(db,"users",cur.uid),{[`pending.${id}`]:c.data().leagueName||"League"});
+      return {id,member:false}; },
     watchLeague(id,cb){ return onSnapshot(doc(db,"leagues",id),s=>cb(s.exists()?{...s.data(),id}:null),()=>cb(null)); },
     watchTeams(id,cb){ return onSnapshot(collection(db,"leagues",id,"teams"),s=>cb(list(s)),()=>cb([])); },
     watchMatches(id,cb){ return onSnapshot(collection(db,"leagues",id,"matches"),s=>cb(list(s)),()=>cb([])); },
+    watchRequests(id,cb){ return onSnapshot(collection(db,"leagues",id,"requests"),s=>cb(list(s)),()=>cb([])); },
+    async approve(id,uid,team){ const b=writeBatch(db); b.update(doc(db,"leagues",id),{members:arrayUnion(uid),[`teamOf.${uid}`]:team||deleteField()}); b.delete(doc(db,"leagues",id,"requests",uid)); await b.commit(); },
+    async decline(id,uid){ await deleteDoc(doc(db,"leagues",id,"requests",uid)); },
+    async setTeamOf(id,uid,team){ await updateDoc(doc(db,"leagues",id),{[`teamOf.${uid}`]:team||deleteField()}); },
+    async removeMember(id,uid){ await updateDoc(doc(db,"leagues",id),{members:arrayRemove(uid),admins:arrayRemove(uid),[`teamOf.${uid}`]:deleteField()}); },
     async profiles(uids){ const o={}; await Promise.all(uids.map(async u=>{ const s=await getDoc(doc(db,"users",u)); o[u]={nickname:s.data()?.nickname||"Someone"}; })); return o; },
-    async updateLeague(id,p){ if(p.code){ const old=(await getDoc(doc(db,"leagues",id))).data().code; const b=writeBatch(db); b.update(doc(db,"leagues",id),p); b.set(doc(db,"codes",p.code),{leagueId:id,ownerUid:cur.uid}); b.delete(doc(db,"codes",old)); return b.commit(); }
-      if(p.removeMember){ return updateDoc(doc(db,"leagues",id),{members:arrayRemove(p.removeMember),admins:arrayRemove(p.removeMember)}); }
+    async updateLeague(id,p){ if(p.code){ const old=(await getDoc(doc(db,"leagues",id))).data(); const b=writeBatch(db); b.update(doc(db,"leagues",id),p); b.set(doc(db,"codes",p.code),{leagueId:id,leagueName:old.name,ownerUid:cur.uid}); b.delete(doc(db,"codes",old.code)); return b.commit(); }
       return updateDoc(doc(db,"leagues",id),p); },
     async saveTeam(id,t){ const ref=t.id?doc(db,"leagues",id,"teams",t.id):doc(collection(db,"leagues",id,"teams")); const {id:_,...body}=t; await setDoc(ref,body); },
     async deleteTeam(id,tid){ await deleteDoc(doc(db,"leagues",id,"teams",tid)); },
     async createMatches(id,arr){ for(let i=0;i<arr.length;i+=400){ const b=writeBatch(db); arr.slice(i,i+400).forEach(m=>b.set(doc(collection(db,"leagues",id,"matches")),{...m,status:"scheduled"})); await b.commit(); } },
     async deleteMatch(id,mid){ await deleteDoc(doc(db,"leagues",id,"matches",mid)); },
-    async saveResult(id,m,source){ const ref=m.id?doc(db,"leagues",id,"matches",m.id):doc(collection(db,"leagues",id,"matches"));
-      const prev=m.id?(await getDoc(ref)).data():null; const {id:_,...body}=m;
-      const after={...(prev||{}),...body,updatedBy:cur.uid,updatedByName:cur.nickname,updatedAt:serverTimestamp()};
+    async writeMatch(id,mid,patch,source){ const ref=mid?doc(db,"leagues",id,"matches",mid):doc(collection(db,"leagues",id,"matches"));
+      const prev=mid?(await getDoc(ref)).data():null;
+      const after={...(prev||{}),...fill(patch),updatedBy:cur.uid,updatedAt:serverTimestamp()};
       const b=writeBatch(db); b.set(ref,after);
-      b.set(doc(collection(db,"leagues",id,"matches",ref.id,"history")),{by:cur.uid,byName:cur.nickname,at:Date.now(),source,before:prev?pick(prev):null,after:pick(after)});
+      b.set(doc(collection(db,"leagues",id,"matches",ref.id,"history")),{by:cur.uid,at:Date.now(),source,note:patch.disputeNote||null,before:prev?pick(prev):null,after:pick({...(prev||{}),...patch})});
       await b.commit(); return ref.id; },
     async history(id,mid){ const s=await getDocs(query(collection(db,"leagues",id,"matches",mid,"history"),orderBy("at","desc"))); return s.docs.map(d=>d.data()); },
-    async savePhoto(id,dataUrl){ const ref=doc(collection(db,"leagues",id,"photos")); await setDoc(ref,{data:dataUrl,by:cur.uid,byName:cur.nickname,at:Date.now()}); return ref.id; },
+    async savePhoto(id,dataUrl){ const ref=doc(collection(db,"leagues",id,"photos")); await setDoc(ref,{data:dataUrl,by:cur.uid,at:Date.now()}); return ref.id; },
     async getPhoto(id,pid){ const s=await getDoc(doc(db,"leagues",id,"photos",pid)); return s.data()||null; },
     async importSetup(id,imp){ const map={}, b=writeBatch(db);
       imp.teams.forEach(t=>{ const ref=doc(collection(db,"leagues",id,"teams")); map[t.key]=ref.id; const {key,...r}=t; b.set(ref,r); });
@@ -337,9 +368,19 @@ Reply with JSON only, no other text: {"results":[{"home":"team name","away":"tea
 
 /* ---------- app state ---------- */
 let store, me=null;
-const st={view:"home",lid:null,tab:"standings",rot:null,rrot:null,league:null,teams:[],matches:[],leagues:[],profiles:{},unsubs:[]};
-const isAdmin=()=>st.league&&me&&(st.league.ownerUid===me.uid||(st.league.admins||[]).includes(me.uid));
-const tname=id=>st.teams.find(t=>t.id===id)?.name||"Unknown team";
+const st={view:"home",lid:null,tab:"standings",rot:null,rrot:null,league:null,teams:[],matches:[],requests:[],leagues:[],pending:{},profiles:{},unsubs:[]};
+const isAdmin=()=>!!(st.league&&me&&(st.league.ownerUid===me.uid||(st.league.admins||[]).includes(me.uid)));
+const tname=id=>st.teams.find(t=>t.id===id)?.name||(id==="organizer"?"Organizer":"Unknown team");
+const nick=uid=>uid?(st.profiles[uid]?.nickname||"…"):"";
+const H48=48*3600e3;
+const myTeam=()=>st.league?.teamOf?.[me?.uid]||null;
+function eff(m){ const s=m.status||"scheduled"; if(s==="played"||s==="final") return "official"; if(s==="pending"&&m.enteredAt&&Date.now()-m.enteredAt>H48) return "auto"; return s; }
+const counted=m=>m.hs!=null&&m.as!=null&&(eff(m)==="official"||eff(m)==="auto");
+const inMatch=m=>{ const t=myTeam(); return !!t&&(m.home===t||m.away===t); };
+const canEnter=m=>{ if(isAdmin()) return true; if(!inMatch(m)) return false; const e=eff(m); return e==="scheduled"||e==="disputed"||(e==="pending"&&m.enteredTeam===myTeam()); };
+const canAnswer=m=>eff(m)==="pending"&&inMatch(m)&&m.enteredTeam!==myTeam();
+async function ensureProfiles(uids){ const miss=[...new Set(uids.filter(u=>u&&!st.profiles[u]))]; if(!miss.length) return; Object.assign(st.profiles,await store.profiles(miss)); render(); }
+const matchUids=()=>st.matches.flatMap(m=>[m.enteredBy,m.confirmedBy,m.disputedBy,m.updatedBy]);
 
 /* ---------- render ---------- */
 function render(){
@@ -347,16 +388,17 @@ function render(){
   $("#who").innerHTML=me?`<b>${esc(me.nickname)}</b>${store.mode==="test"?"Test mode":esc(me.email)}`:"";
   if(!me) return A.innerHTML=authView();
   if(st.view==="league"&&st.league) return A.innerHTML=testBanner()+leagueView();
-  A.innerHTML=testBanner()+homeView();
+  A.innerHTML=testBanner()+verifyBanner()+homeView();
 }
-const testBanner=()=>store.mode==="test"?`<div class="banner"><b>Test mode:</b> data stays on this phone. Use “Switch test player” to see how “updated by” works. The live shared version turns on when Firebase is connected.</div>`:"";
+const testBanner=()=>store.mode==="test"?`<div class="banner"><b>Test mode:</b> data stays on this phone. Use “Switch test player” to try being different players.</div>`:"";
+const verifyBanner=()=>store.mode==="live"&&me&&!me.emailVerified?`<div class="banner">We sent a confirmation link to <b>${esc(me.email)}</b>. Tap it so the organizer knows your email is real. <a data-act="resend" style="cursor:pointer;text-decoration:underline">Send again</a></div>`:"";
 
 function authView(){ return `<div class="card" style="max-width:440px;margin:auto">
  <h2 id="authT">Sign in</h2>
  <form id="authF" data-mode="login">
   <label for="em">Email</label><input id="em" type="email" autocomplete="email" required>
   <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" minlength="6" required>
-  <div id="nickW" hidden><label for="nk">Nickname (shown on every result you enter)</label><input id="nk" maxlength="24" autocomplete="nickname"></div>
+  <div id="nickW" hidden><label for="nk">Nickname (shown on every result you enter, can't be changed later)</label><input id="nk" maxlength="24" autocomplete="nickname"></div>
   <div class="err" id="aerr"></div>
   <button class="btn pri" style="width:100%" id="asub">Sign in</button>
  </form>
@@ -365,9 +407,12 @@ function authView(){ return `<div class="card" style="max-width:440px;margin:aut
 
 function homeView(){
   const ls=st.leagues.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
-  return `<div class="card"><h2>Your leagues</h2>${ls.length?ls.map(l=>`<div class="lg" data-act="open" data-id="${esc(l.id)}" role="button" tabindex="0"><div><b>${esc(l.name)}</b><br><small style="color:var(--mute)">${l.ownerUid===me.uid?"Organizer":"Player"} · ${(l.members||[]).length} members</small></div><span class="btn sm">Open</span></div>`).join(""):`<div class="empty">No leagues yet. Create one or join with a code.</div>`}</div>
+  const pend=Object.entries(st.pending).filter(([id])=>!ls.some(l=>l.id===id));
+  return `<div class="card"><h2>Your leagues</h2>${ls.map(l=>`<div class="lg" data-act="open" data-id="${esc(l.id)}" role="button" tabindex="0"><div><b>${esc(l.name)}</b><br><small style="color:var(--mute)">${l.ownerUid===me.uid?"Organizer":(l.admins||[]).includes(me.uid)?"Co-organizer":"Player"} · ${(l.members||[]).length} members</small></div><span class="btn sm">Open</span></div>`).join("")}
+  ${pend.map(([id,n])=>`<div class="lg" style="cursor:default"><div><b>${esc(n)}</b><br><small style="color:var(--mute)">Waiting for the organizer to approve you</small></div><span class="chip live">Pending</span></div>`).join("")}
+  ${!ls.length&&!pend.length?`<div class="empty">No leagues yet. Join one with the code from your organizer.</div>`:""}</div>
   <div class="two">
-   <form class="card" id="joinF"><h3>Join a league</h3><label for="jc">League code</label><input id="jc" maxlength="6" autocapitalize="characters" placeholder="e.g. K7Q2MX" required><div class="err" id="jerr"></div><button class="btn pri">Join</button></form>
+   <form class="card" id="joinF"><h3>Join a league</h3><label for="jc">League code</label><input id="jc" maxlength="6" autocapitalize="characters" placeholder="e.g. K7Q2MX" required><div class="err" id="jerr"></div><button class="btn pri">Ask to join</button></form>
    <form class="card" id="createF"><h3>Create a league</h3><label for="ln">League name</label><input id="ln" maxlength="60" value="${esc(ls.length?"":CONFIG.demoLeague)}" required><div class="err" id="cerr"></div><button class="btn">Create</button></form>
   </div>
   <div class="row">${store.mode==="test"?`<button class="btn sm" data-act="switch">Switch test player</button>`:""}<button class="btn sm" data-act="rename">Rename app</button><button class="btn sm" data-act="logout">Sign out</button></div>`;
@@ -379,7 +424,6 @@ const rotOf=m=>m.rotation||rotOfWeek(m.week);
 const rotations=()=>{ const r=[...new Set(cal().map(c=>c.rotation).filter(Boolean))]; st.teams.forEach(t=>Object.keys(t.tiers||{}).forEach(k=>r.includes(+k)||r.push(+k))); return r.sort((a,b)=>a-b); };
 function curRot(){ const today=new Date().toISOString().slice(0,10); const past=cal().filter(c=>c.week&&c.date<=today); if(past.length) return past[past.length-1].rotation; const r=rotations(); return r[0]||1; }
 const tierOf=(t,r)=>t.tiers?.[r]??null;
-const played=m=>m.hs!=null&&m.as!=null&&m.status!=="scheduled";
 const Z=()=>({w:0,t:0,l:0,pf:0,pa:0,gf:0,ga:0});
 
 function standings(rot){
@@ -387,7 +431,7 @@ function standings(rot){
   st.teams.forEach(t=>{ const r={id:t.id,name:t.name,players:t.players||[],tier:tierOf(t,rot||curRot()),bonus:rot?0:(+t.bonus||0),...Z()};
     const c=t.carry||{}; for(const k in c) if(!rot||+k===+rot) for(const f in Z()) r[f]+=+c[k][f]||0;
     rows[t.id]=r; });
-  st.matches.filter(m=>played(m)&&(!rot||rotOf(m)===+rot)).forEach(m=>{
+  st.matches.filter(m=>counted(m)&&(!rot||rotOf(m)===+rot)).forEach(m=>{
     const h=rows[m.home],a=rows[m.away]; if(!h||!a) return;
     h.pf+=+m.hs;h.pa+=+m.as;a.pf+=+m.as;a.pa+=+m.hs; h.gf+=+(m.hg||0);h.ga+=+(m.ag||0);a.gf+=+(m.ag||0);a.ga+=+(m.hg||0);
     if(+m.hs>+m.as){h.w++;a.l++;} else if(+m.hs<+m.as){a.w++;h.l++;} else {h.t++;a.t++;}
@@ -398,22 +442,25 @@ function standings(rot){
 }
 
 function leagueView(){
-  const L=st.league, adm=isAdmin();
+  const L=st.league, adm=isAdmin(), t=myTeam();
   const tabs=[["standings","Standings"],["results","Results"],["teams","Teams"],["league","League"]];
+  const att=adm?st.requests.length+st.matches.filter(m=>eff(m)==="disputed").length:0;
   let body="";
   if(st.tab==="standings") body=standingsView();
   if(st.tab==="results") body=resultsView(adm);
   if(st.tab==="teams") body=teamsView(adm);
   if(st.tab==="league") body=settingsView(adm);
   return `<div class="row"><button class="btn sm" data-act="home">‹ Leagues</button><div class="grow"></div><span class="chip live">● Live</span></div>
-  <h2 style="margin-top:12px">${esc(L.name)}</h2>
-  <div class="tabs" role="tablist">${tabs.map(([k,v])=>`<button class="tab" role="tab" aria-selected="${st.tab===k}" data-act="tab" data-id="${k}">${v}</button>`).join("")}</div>${body}`;
+  <h2 style="margin-top:12px;margin-bottom:2px">${esc(L.name)}</h2>
+  <p style="margin:0;font-size:14px;color:var(--mute)">${adm?"You're the organizer":"Player"}${t?` · Your team: <b>${esc(tname(t))}</b>`:adm?"":" · Not linked to a team yet"}</p>
+  <div class="tabs" role="tablist">${tabs.map(([k,v])=>`<button class="tab" role="tab" aria-selected="${st.tab===k}" data-act="tab" data-id="${k}">${v}${k==="results"&&att?` <span class="chip live">${att}</span>`:""}</button>`).join("")}</div>${body}`;
 }
-const pills=(cur,items)=>`<div class="pills">${items.map(([v,l])=>`<button class="pill" aria-pressed="${String(cur)===String(v)}" data-act="rot" data-id="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
+const pills=(cur,items,act="rot")=>`<div class="pills">${items.map(([v,l])=>`<button class="pill" aria-pressed="${String(cur)===String(v)}" data-act="${act}" data-id="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
 
 function standingsView(){
   if(!st.teams.length) return `<div class="card empty">No teams yet. The organizer adds them under Teams${isAdmin()?", or loads the Winter League data under League":""}.</div>`;
   const L=st.league, rot=st.rot==null?"":st.rot, r=standings(rot?+rot:0), cr=curRot();
+  const waiting=st.matches.filter(m=>m.hs!=null&&(eff(m)==="pending"||eff(m)==="disputed")).length;
   const head=`<thead><tr><th>#</th><th>Team</th><th>Pts</th>${rot?"":`<th class="hm">Bonus</th>`}<th>Tier</th><th>W</th><th>T</th><th>L</th><th>PF</th><th>PA</th><th class="hm">GF</th><th class="hm">GA</th><th>+/-</th></tr></thead>`;
   const tr=(x,i)=>`<tr class="${i===0&&x.mp?"lead":""}"><td class="num">${i+1}</td><td><b>${esc(x.name)}</b><br><small style="color:var(--mute)">${esc(x.players.filter(Boolean).join(", "))}</small></td><td class="num pts">${x.pts}</td>${rot?"":`<td class="num hm">${x.bonus||""}</td>`}<td class="num">${x.tier??""}</td><td class="num">${x.w}</td><td class="num">${x.t}</td><td class="num">${x.l}</td><td class="num">${x.pf}</td><td class="num">${x.pa}</td><td class="num hm">${x.gf}</td><td class="num hm">${x.ga}</td><td class="num">${x.gf-x.ga>0?"+":""}${x.gf-x.ga}</td></tr>`;
   let tbl;
@@ -421,19 +468,44 @@ function standingsView(){
     tbl=tiers.map(t=>{ const g=r.filter(x=>x.tier===t); return `<div class="wk">${t!=null?"Tier "+esc(t):"No tier"}</div><div class="scroll"><table>${head}<tbody>${g.map(tr).join("")}</tbody></table></div>`; }).join(""); }
   else tbl=`<div class="scroll"><table>${head}<tbody>${r.map(tr).join("")}</tbody></table></div>`;
   return pills(rot,[["","Season"],...rotations().map(n=>[n,"Rotation "+n+(n===cr?" (now)":"")])])+
-  `<div class="card">${tbl}<p style="font-size:13px;color:var(--mute);margin:10px 0 0">League points: ${L.ptsWin}-win, ${L.ptsDraw}-tie, ${L.ptsLoss}-loss${rot?"":" + tier bonus"}. PF/PA = points for/against, GF/GA = goals, +/- = goal difference. Ties broken by wins, then points for.</p></div>`;
+  `<div class="card">${waiting?`<p style="margin:0 0 8px;font-size:14px"><span class="chip live">${waiting}</span> result${waiting>1?"s":""} waiting for confirmation, not counted yet.</p>`:""}${tbl}<p style="font-size:13px;color:var(--mute);margin:10px 0 0">Only official results count. League points: ${L.ptsWin}-win, ${L.ptsDraw}-tie, ${L.ptsLoss}-loss${rot?"":" + tier bonus"}. PF/PA = points for/against, GF/GA = goals, +/- = goal difference. Ties broken by wins, then points for.</p></div>`;
 }
 
+function statusLine(m){
+  const e=eff(m), who=`<b>${esc(nick(m.enteredBy))}</b>${m.enteredTeam&&m.enteredTeam!=="organizer"?` (${esc(tname(m.enteredTeam))})`:""}`;
+  if(e==="pending"){ const left=Math.max(1,Math.ceil((H48-(Date.now()-(m.enteredAt||Date.now())))/3600e3)); const other=m.enteredTeam===m.home?m.away:m.home;
+    return `<span class="chip live">Waiting for confirmation</span><span>Entered by ${who}. ${esc(tname(other))} must confirm (auto in ${left}h)</span>`; }
+  if(e==="disputed") return `<span class="chip bad">Disputed</span><span>by <b>${esc(nick(m.disputedBy))}</b>${m.disputeNote?`: “${esc(m.disputeNote)}”`:""}</span>`;
+  if(e==="auto") return `<span class="chip final">Official ✓</span><span>Entered by ${who}, auto-confirmed after 48h</span>`;
+  if(e==="official") return `<span class="chip final">Official ✓</span><span>${m.enteredBy?`Entered by ${who}`:""}${m.confirmedBy&&m.confirmedBy!==m.enteredBy?` · confirmed by <b>${esc(nick(m.confirmedBy))}</b>`:""}</span>`;
+  return "";
+}
 function matchHtml(m,adm){
-  const done=played(m);
-  return `<div class="match"><div class="t">${esc(tname(m.home))}</div><div class="score ${done?"":"pend"}">${done?`${esc(m.hs)} – ${esc(m.as)}`:"vs"}</div><div class="t r">${esc(tname(m.away))}</div>
-    <div class="meta">${done&&(m.hg!=null||m.ag!=null)?`<span>Goals ${esc(m.hg??"–")}–${esc(m.ag??"–")}</span>`:""}${m.status==="final"?`<span class="chip final">Final · locked</span>`:""}${m.updatedByName?`<span>Updated by <b>${esc(m.updatedByName)}</b> · ${esc(fmtTime(m.updatedAt))}</span>`:""}
-    ${(m.status!=="final"||adm)?`<a data-act="edit" data-id="${esc(m.id)}">${done?"Edit":"Enter result"}</a>`:""}${m.updatedByName?`<a data-act="hist" data-id="${esc(m.id)}">History</a>`:""}${m.photoId?`<a data-act="photo" data-id="${esc(m.photoId)}">Sheet photo</a>`:""}
-    ${adm&&done?`<a data-act="lock" data-id="${esc(m.id)}">${m.status==="final"?"Unlock":"Lock as final"}</a>`:""}${adm?`<a data-act="delMatch" data-id="${esc(m.id)}">Delete</a>`:""}</div></div>`;
+  const e=eff(m), done=m.hs!=null&&m.as!=null&&e!=="scheduled";
+  const acts=[];
+  if(canAnswer(m)){ acts.push(`<button class="btn sm pri" data-act="confirm" data-id="${esc(m.id)}">✓ Confirm</button>`); acts.push(`<button class="btn sm dng" data-act="dispute" data-id="${esc(m.id)}">Dispute</button>`); }
+  if(canEnter(m)) acts.push(`<a data-act="edit" data-id="${esc(m.id)}">${e==="scheduled"?"Enter result":e==="disputed"?"Enter corrected score":"Edit"}</a>`);
+  if(adm&&(e==="pending"||e==="disputed")) acts.push(`<a data-act="official" data-id="${esc(m.id)}">Make official</a>`);
+  if(adm&&(e==="official"||e==="auto")) acts.push(`<a data-act="reopen" data-id="${esc(m.id)}">Reopen</a>`);
+  if(m.updatedBy) acts.push(`<a data-act="hist" data-id="${esc(m.id)}">History</a>`);
+  if(m.photoId) acts.push(`<a data-act="photo" data-id="${esc(m.photoId)}">Sheet photo</a>`);
+  if(adm) acts.push(`<a data-act="delMatch" data-id="${esc(m.id)}">Delete</a>`);
+  return `<div class="match ${e}"><div class="t">${esc(tname(m.home))}</div><div class="score ${done?"":"pend"}">${done?`${esc(m.hs)} – ${esc(m.as)}`:"vs"}</div><div class="t r">${esc(tname(m.away))}</div>
+    <div class="meta">${done&&(m.hg!=null||m.ag!=null)?`<span>Goals ${esc(m.hg??"–")}–${esc(m.ag??"–")}</span>`:""}${statusLine(m)}</div>
+    ${acts.length?`<div class="meta acts">${acts.join("")}</div>`:""}</div>`;
+}
+function attention(){
+  const disp=st.matches.filter(m=>eff(m)==="disputed"), pend=st.matches.filter(m=>eff(m)==="pending");
+  if(!st.requests.length&&!disp.length&&!pend.length) return "";
+  return `<div class="card att"><h3>Needs your attention</h3>
+   ${st.requests.length?`<p style="margin:4px 0"><b>${st.requests.length}</b> player${st.requests.length>1?"s":""} asking to join. <a data-act="tab" data-id="league" style="cursor:pointer;text-decoration:underline">Review</a></p>`:""}
+   ${disp.length?`<p style="margin:8px 0 0"><b>${disp.length}</b> disputed:</p>${disp.map(m=>matchHtml(m,true)).join("")}`:""}
+   ${pend.length?`<p style="margin:8px 0 0;font-size:14px;color:var(--mute)">${pend.length} result${pend.length>1?"s":""} waiting for the other team to confirm.</p>`:""}</div>`;
 }
 function resultsView(adm){
   const cr=curRot(), sel=st.rrot==null?String(cr):st.rrot;
-  const top=`<div class="row" style="margin-bottom:12px"><button class="btn pri" data-act="scan">📷 Scan paper sheet</button><button class="btn" data-act="newMatch">+ Add result</button>${adm?`<button class="btn sm" data-act="schedule">Make schedule</button>`:""}</div>`;
+  const top=`<div class="row" style="margin-bottom:12px"><button class="btn pri" data-act="scan">📷 Scan paper sheet</button>${adm||myTeam()?`<button class="btn" data-act="newMatch">+ Add result</button>`:""}${adm?`<button class="btn sm" data-act="schedule">Make schedule</button>`:""}</div>
+   ${!adm&&!myTeam()?`<div class="banner">You can watch results, but the organizer needs to link you to your team before you can enter or confirm scores.</div>`:""}`;
   const tierSort=(a,b)=>{ const t=x=>tierOf(st.teams.find(y=>y.id===x.home)||{},rotOf(x))??9; return t(a)-t(b)||String(a.id).localeCompare(String(b.id)); };
   const byWeek={}; st.matches.forEach(m=>{ const k=m.week||"x"; (byWeek[k]=byWeek[k]||[]).push(m); });
   const today=new Date().toISOString().slice(0,10);
@@ -445,52 +517,62 @@ function resultsView(adm){
       out+=`<div class="wk ${c.date===today?"now":""}">${esc(c.label)}${c.date?" · "+esc(fmtDate(c.date)):""}</div>${ms.map(m=>matchHtml(m,adm)).join("")||`<div class="empty" style="padding:10px">No matches scheduled.</div>`}`; }
     else out+=`<div class="night ${c.date<today?"past":""}"><b>${esc(fmtDate(c.date))}</b> · ${esc(c.label)}</div>`;
   });
-  const extra=st.matches.filter(m=>!m.week||(!shown.has(m.week)&&sel==="all"&&!cal().some(c=>c.week===m.week)));
-  if(sel==="all"||sel==="x") if(extra.length) out+=`<div class="wk">Other matches</div>${extra.map(m=>matchHtml(m,adm)).join("")}`;
-  return top+pills(sel,[...rotations().map(n=>[String(n),"Rotation "+n+(n===cr?" (now)":"")]),["all","Full calendar"]]).replace(/data-act="rot"/g,'data-act="rrot"')+`<div class="card">${out||`<div class="empty">Nothing here yet.</div>`}</div>`;
+  const extra=st.matches.filter(m=>!m.week||(sel==="all"&&!cal().some(c=>c.week===m.week)));
+  if(sel==="all"&&extra.length) out+=`<div class="wk">Other matches</div>${extra.map(m=>matchHtml(m,adm)).join("")}`;
+  return top+(adm?attention():"")+pills(sel,[...rotations().map(n=>[String(n),"Rotation "+n+(n===cr?" (now)":"")]),["all","Full calendar"]],"rrot")+`<div class="card">${out||`<div class="empty">Nothing here yet.</div>`}</div>`;
 }
 
 function teamsView(adm){
   const cr=curRot(), ts=[...st.teams].sort((a,b)=>(tierOf(a,cr)??9)-(tierOf(b,cr)??9)||a.name.localeCompare(b.name));
+  const linked=tid=>Object.entries(st.league.teamOf||{}).filter(([,t])=>t===tid).map(([u])=>nick(u));
   return `${adm?`<div class="row" style="margin-bottom:12px"><button class="btn pri" data-act="team">+ Add team</button></div>`:""}
-  <div class="card">${ts.length?ts.map(t=>`<div class="lg" ${adm?`data-act="team" data-id="${esc(t.id)}" role="button" tabindex="0"`:""}><div><b>${esc(t.name)}</b> <small class="chip">${tierOf(t,cr)!=null?"Tier "+esc(tierOf(t,cr)):"Not in rotation "+cr}</small><br><small style="color:var(--mute)">${esc((t.players||[]).filter(Boolean).join(" · ")||"Players not set")}</small></div>${adm?`<span class="btn sm">Edit</span>`:""}</div>`).join(""):`<div class="empty">No teams yet.</div>`}</div>`;
+  <div class="card">${ts.length?ts.map(t=>{ const ln=linked(t.id); return `<div class="lg" ${adm?`data-act="team" data-id="${esc(t.id)}" role="button" tabindex="0"`:""}><div><b>${esc(t.name)}</b> <small class="chip">${tierOf(t,cr)!=null?"Tier "+esc(tierOf(t,cr)):"Not in rotation "+cr}</small><br><small style="color:var(--mute)">${esc((t.players||[]).filter(Boolean).join(" · ")||"Players not set")}</small>${ln.length?`<br><small>App accounts: ${esc(ln.join(", "))}</small>`:""}</div>${adm?`<span class="btn sm">Edit</span>`:""}</div>`; }).join(""):`<div class="empty">No teams yet.</div>`}</div>`;
 }
 
+const teamSelect=(cls,uid,sel)=>`<select class="${cls}" data-id="${esc(uid)}" aria-label="Team"><option value="">No team</option>${[...st.teams].sort((a,b)=>a.name.localeCompare(b.name)).map(t=>`<option value="${esc(t.id)}" ${t.id===sel?"selected":""}>${esc(t.name)}</option>`).join("")}</select>`;
 function settingsView(adm){
   const L=st.league, mem=L.members||[];
-  return `<div class="card"><h3>Invite players</h3><p style="margin:0 0 6px">Players open the app, register, tap <b>Join a league</b> and enter:</p>
+  return `<div class="card"><h3>Invite players</h3><p style="margin:0 0 6px">Players open the app, register, tap <b>Join a league</b> and enter this code. ${adm?"You approve each one and link them to their team.":""}</p>
    <div class="code">${esc(L.code||"——")}</div>
    <div class="row" style="margin-top:8px"><button class="btn sm" data-act="copyCode">Copy invite</button>${adm?`<button class="btn sm" data-act="newCode">New code</button>`:""}</div></div>
+  ${adm?`<div class="card"><h3>Join requests (${st.requests.length})</h3>${st.requests.length?st.requests.map(r=>`<div class="req"><div><b>${esc(nick(r.uid))}</b> ${r.verified?`<span class="chip final">Email verified</span>`:`<span class="chip">Email not verified</span>`}<br><small style="color:var(--mute)">${esc(r.email||"")} · ${esc(fmtTime(r.at))}</small></div>
+     <div class="row" style="margin-top:6px">${teamSelect("reqTeam",r.uid,"")}<button class="btn sm pri" data-act="approve" data-id="${esc(r.uid)}">Approve</button><button class="btn sm dng" data-act="decline" data-id="${esc(r.uid)}">Decline</button></div></div>`).join(""):`<div class="empty" style="padding:10px">No one waiting.</div>`}</div>`:""}
   ${adm&&!st.teams.length?`<div class="card"><h3>Load Winter League 26/27</h3><p style="font-size:14px;margin-top:0">Adds the 14 teams and players, the season calendar, the totals from weeks 1–6 (rotations 1 and 2), the tiers, and the rotation 3 schedule (weeks 7–9).</p><button class="btn pri" data-act="importWinter">Load the data</button></div>`:""}
+  <div class="card"><h3>Members (${mem.length})</h3>${mem.map(u=>`<div class="req"><div><b>${esc(nick(u))}</b> <small style="color:var(--mute)">${u===L.ownerUid?"Organizer":(L.admins||[]).includes(u)?"Co-organizer":"Player"}</small>${!adm?`<br><small>${L.teamOf?.[u]?esc(tname(L.teamOf[u])):"No team"}</small>`:""}</div>
+   ${adm?`<div class="row" style="margin-top:6px">${teamSelect("memTeam",u,L.teamOf?.[u]||"")}${u!==L.ownerUid&&u!==me.uid?`<button class="btn sm" data-act="admin" data-id="${esc(u)}">${(L.admins||[]).includes(u)?"Remove co-org":"Make co-org"}</button><button class="btn sm dng" data-act="kick" data-id="${esc(u)}">Remove</button>`:""}</div>`:""}</div>`).join("")}</div>
   ${adm?`<form class="card" id="setF"><h3>League settings</h3><label for="sn">League name</label><input id="sn" value="${esc(L.name)}" maxlength="60" required>
    <div class="row"><div class="grow"><label for="pw1">Win pts</label><input id="pw1" type="number" min="0" max="10" value="${L.ptsWin}"></div><div class="grow"><label for="pd1">Tie pts</label><input id="pd1" type="number" min="0" max="10" value="${L.ptsDraw}"></div><div class="grow"><label for="pl1">Loss pts</label><input id="pl1" type="number" min="0" max="10" value="${L.ptsLoss}"></div></div>
    <p><button class="btn pri">Save settings</button></p></form>
    <form class="card" id="calF"><h3>Calendar</h3><p style="font-size:14px;margin-top:0">One night per line: <b>date - description</b>. Write “Week 8” for league nights and “Rotation 4 starts” where a rotation begins. Lines starting with ~~ are skipped.</p>
    <textarea id="calT" rows="12" style="width:100%;font:15px/1.4 Barlow,sans-serif;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)">${esc(calToText(L.calendar))}</textarea>
-   <p><button class="btn pri">Save calendar</button></p></form>`:`<div class="card"><h3>Calendar</h3>${cal().map(c=>`<div class="night"><b>${esc(fmtDate(c.date))}</b> · ${esc(c.label)}</div>`).join("")||`<div class="empty">No calendar yet.</div>`}</div>`}
-  <div class="card"><h3>Members (${mem.length})</h3>${mem.map(u=>`<div class="lg" style="cursor:default"><div><b>${esc(st.profiles[u]?.nickname||"…")}</b> <small style="color:var(--mute)">${u===L.ownerUid?"Organizer":(L.admins||[]).includes(u)?"Co-organizer":"Player"}</small></div>
-   ${adm&&u!==L.ownerUid&&u!==me.uid?`<div class="row"><button class="btn sm" data-act="admin" data-id="${esc(u)}">${(L.admins||[]).includes(u)?"Remove co-org":"Make co-org"}</button><button class="btn sm dng" data-act="kick" data-id="${esc(u)}">Remove</button></div>`:""}</div>`).join("")}</div>`;
+   <p><button class="btn pri">Save calendar</button></p></form>`:`<div class="card"><h3>Calendar</h3>${cal().map(c=>`<div class="night"><b>${esc(fmtDate(c.date))}</b> · ${esc(c.label)}</div>`).join("")||`<div class="empty">No calendar yet.</div>`}</div>`}`;
 }
 
 /* ---------- dialogs ---------- */
 const dlg=$("#dlg"); const open=h=>{ $("#dlgBody").innerHTML=h; if(!dlg.open) dlg.showModal(); }; const close=()=>dlg.close();
-const teamOpts=sel=>[...st.teams].sort((a,b)=>a.name.localeCompare(b.name)).map(t=>`<option value="${esc(t.id)}" ${t.id===sel?"selected":""}>${esc(t.name)}</option>`).join("");
+const teamOpts=(sel,only)=>[...st.teams].filter(t=>!only||only.includes(t.id)).sort((a,b)=>a.name.localeCompare(b.name)).map(t=>`<option value="${esc(t.id)}" ${t.id===sel?"selected":""}>${esc(t.name)}</option>`).join("");
 
 function editMatch(m){
+  const adm=isAdmin(), t=myTeam();
   if(st.teams.length<2) return toast("Add at least two teams first.");
-  m=m||{home:st.teams[0]?.id,away:st.teams[1]?.id};
-  open(`<form id="mF" data-id="${esc(m.id||"")}"><h3>${m.id?"Enter / edit result":"Add result"}</h3>
+  if(!adm&&!t) return toast("The organizer needs to link you to your team first.");
+  const isNew=!m; m=m||{home:adm?st.teams[0]?.id:t,away:st.teams.find(x=>x.id!==(adm?st.teams[0]?.id:t))?.id};
+  const fixed=!isNew&&!adm;
+  open(`<form id="mF" data-id="${esc(m.id||"")}"><h3>${isNew?"Add result":"Enter result"}</h3>
    ${m.week?`<p style="margin:0;color:var(--mute)">Week ${esc(m.week)}${m.date?" · "+esc(fmtDate(m.date)):""}</p>`:`<label for="mw">Week (optional)</label><input id="mw" type="number" min="1" max="99" inputmode="numeric">`}
-   <div class="two"><div><label for="mh">Team 1</label><select id="mh">${teamOpts(m.home)}</select></div><div><label for="ma">Team 2</label><select id="ma">${teamOpts(m.away)}</select></div></div>
+   <div class="two"><div><label for="mh">Team 1</label><select id="mh" ${fixed||(!adm&&isNew)?"disabled":""}>${teamOpts(m.home)}</select></div><div><label for="ma">Team 2</label><select id="ma" ${fixed?"disabled":""}>${teamOpts(m.away)}</select></div></div>
    <div class="two"><div><label for="ms1">Team 1 points</label><input id="ms1" type="number" inputmode="numeric" min="0" max="99" value="${esc(m.hs??"")}" required></div><div><label for="ms2">Team 2 points</label><input id="ms2" type="number" inputmode="numeric" min="0" max="99" value="${esc(m.as??"")}" required></div></div>
    <div class="two"><div><label for="mg1">Team 1 goals</label><input id="mg1" type="number" inputmode="numeric" min="0" max="999" value="${esc(m.hg??"")}"></div><div><label for="mg2">Team 2 goals</label><input id="mg2" type="number" inputmode="numeric" min="0" max="999" value="${esc(m.ag??"")}"></div></div>
-   <p style="font-size:14px;color:var(--mute)">More points wins the match (${st.league.ptsWin} league pts), equal points is a tie. Saved as <b>${esc(me.nickname)}</b>, and everyone will see who entered it.</p>
+   <p style="font-size:14px;color:var(--mute)">${adm?"As organizer, your result is official right away.":"The other team must confirm this score before it counts (or it confirms itself after 48 hours)."} Saved under <b>${esc(me.nickname)}</b>.</p>
    <div class="err" id="merr"></div><div class="row"><button class="btn pri">Save result</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
 }
+const enterPatch=(hs,as,hg,ag)=>{ const adm=isAdmin(); const p={hs,as,hg,ag,enteredBy:me.uid,enteredTeam:myTeam()||"organizer",enteredAt:NOW,disputedBy:null,disputeNote:null};
+  return adm?{...p,status:"official",confirmedBy:me.uid,confirmedAt:NOW}:{...p,status:"pending",confirmedBy:null,confirmedAt:null}; };
 async function showHist(mid){
   open(`<h3>Change history</h3><div id="hl" class="empty">Loading…</div><p><button class="btn" data-act="close">Close</button></p>`);
-  const h=await store.history(st.lid,mid);
-  $("#hl").outerHTML=h.length?h.map(x=>`<div class="hist"><b>${esc(x.byName)}</b> · ${esc(fmtTime(x.at))} ${x.source==="scan"?"· from sheet photo":x.source==="lock"?"· lock change":""}<br>${x.before&&x.before.hs!=null?`${esc(x.before.hs)}–${esc(x.before.as)} → `:""}<b>${esc(x.after.hs??"")}–${esc(x.after.as??"")}</b>${x.after.hg!=null?` (goals ${esc(x.after.hg)}–${esc(x.after.ag)})`:""} ${esc(tname(x.after.home))} vs ${esc(tname(x.after.away))}${x.after.status==="final"?" · locked":""}</div>`).join(""):`<div class="empty">No changes yet.</div>`;
+  const h=await store.history(st.lid,mid); await ensureProfiles(h.map(x=>x.by));
+  const lbl={confirm:"confirmed",dispute:"disputed",official:"made official",reopen:"reopened",scan:"entered from sheet photo",manual:"entered"};
+  $("#hl").outerHTML=h.length?h.map(x=>`<div class="hist"><b>${esc(nick(x.by))}</b> ${esc(lbl[x.source]||x.source)} · ${esc(fmtTime(x.at))}${x.note?`<br>“${esc(x.note)}”`:""}<br>${x.before&&x.before.hs!=null&&(x.before.hs!==x.after.hs||x.before.as!==x.after.as)?`${esc(x.before.hs)}–${esc(x.before.as)} → `:""}<b>${esc(x.after.hs??"")}–${esc(x.after.as??"")}</b>${x.after.hg!=null?` (goals ${esc(x.after.hg)}–${esc(x.after.ag)})`:""} · ${esc(x.after.status)}</div>`).join(""):`<div class="empty">No changes yet.</div>`;
 }
 function editTeam(t){
   t=t||{name:"",players:["","",""],tiers:{},bonus:0}; const p=[...(t.players||[]),"","",""].slice(0,Math.max(3,(t.players||[]).length));
@@ -508,7 +590,7 @@ function scheduleDlg(){
    <div class="err" id="scherr"></div><div class="row" style="margin-top:12px"><button class="btn pri">Create schedule</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
 }
 function rotationSchedule(r){
-  const weeks=cal().filter(c=>c.week&&c.rotation===r).map(c=>c);
+  const weeks=cal().filter(c=>c.week&&c.rotation===r);
   if(!weeks.length) throw Error("That rotation has no weeks in the calendar.");
   const tiers={}; st.teams.forEach(t=>{ const x=tierOf(t,r); if(x!=null) (tiers[x]=tiers[x]||[]).push(t.id); });
   if(!Object.keys(tiers).length) throw Error(`No team has a tier for rotation ${r} yet (Teams tab).`);
@@ -518,7 +600,7 @@ function rotationSchedule(r){
 let scan=null;
 function scanDlg(){
   scan={photo:null,rows:[]};
-  open(`<h3>Scan paper score sheet</h3><p style="font-size:14px;margin-top:0">Take a photo of the sheet (or pick one from your gallery). The app reads the scores, you check them, then save.</p>
+  open(`<h3>Scan paper score sheet</h3><p style="font-size:14px;margin-top:0">Take a photo of the sheet (or pick one from your gallery). The app reads the scores, you check them, then save.${isAdmin()?"":" Only matches of your own team are saved; the other team confirms them."}</p>
   <label for="sf">Photo</label><input id="sf" type="file" accept="image/*">
   <div id="sOut"></div><div class="err" id="serr"></div>
   <div class="row" style="margin-top:12px"><button class="btn pri" id="sRead" data-act="readScan" disabled>Read sheet</button><button class="btn" data-act="close">Cancel</button></div>`);
@@ -528,52 +610,61 @@ function scanRows(notes){
   $("#sOut").innerHTML=`${notes?`<p style="font-size:14px;color:var(--mute)">Note: ${esc(notes)}</p>`:""}<p style="font-size:14px"><b>Check every line</b>, then save. Fix any misread number.</p>
   ${scan.rows.map((r,i)=>`<div class="srow" data-i="${i}"><div class="two"><select aria-label="Team 1">${teamOpts(r.home)}</select><select aria-label="Team 2">${teamOpts(r.away)}</select></div>
    <div class="sn"><span>Pts</span><input aria-label="Team 1 points" type="number" inputmode="numeric" value="${n(r.hs)}"><input aria-label="Team 2 points" type="number" inputmode="numeric" value="${n(r.as)}"><span>Goals</span><input aria-label="Team 1 goals" type="number" inputmode="numeric" value="${n(r.hg)}"><input aria-label="Team 2 goals" type="number" inputmode="numeric" value="${n(r.ag)}"><button class="btn sm dng" data-act="dropRow" data-id="${i}" aria-label="Remove line">✕</button></div></div>`).join("")||`<div class="empty">No results found. Try a clearer, straight-on photo.</div>`}
-  ${scan.rows.length?`<button class="btn pri" data-act="saveScan">Save ${scan.rows.length} result${scan.rows.length>1?"s":""}</button>`:""}`;
+  ${scan.rows.length?`<button class="btn pri" data-act="saveScan">Save results</button>`:""}`;
   $("#sRead").hidden=true;
 }
 const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
-function matchTeam(n){ const k=norm(n); return st.teams.find(t=>norm(t.name)===k)?.id||st.teams.find(t=>k&&(norm(t.name).includes(k)||k.includes(norm(t.name))))?.id||st.teams[0]?.id; }
+function matchTeam(n){ const k=norm(n); return st.teams.find(t=>norm(t.name)===k)?.id||st.teams.find(t=>k&&(norm(t.name).includes(k)||k.includes(norm(t.name))))?.id||st.teams.find(t=>(t.players||[]).some(p=>p&&k.includes(norm(p))))?.id||st.teams[0]?.id; }
 
 /* ---------- league subscriptions ---------- */
 function openLeague(id){
   st.unsubs.forEach(u=>u()); st.unsubs=[]; st.lid=id; st.view="league"; st.tab=location.hash.slice(1)||"standings"; if(!["standings","results","teams","league"].includes(st.tab)) st.tab="standings";
-  st.league=null; st.teams=[]; st.matches=[];
-  st.unsubs.push(store.watchLeague(id,async l=>{ if(!l){ st.view="home"; return render(); } st.league=l; const miss=(l.members||[]).filter(u=>!st.profiles[u]); if(miss.length) Object.assign(st.profiles,await store.profiles(miss)); render(); }));
+  st.league=null; st.teams=[]; st.matches=[]; st.requests=[];
+  let reqOn=false;
+  st.unsubs.push(store.watchLeague(id,l=>{ if(!l){ st.view="home"; return render(); } st.league=l; render(); ensureProfiles(l.members||[]);
+    if(isAdmin()&&!reqOn){ reqOn=true; st.unsubs.push(store.watchRequests(id,r=>{ st.requests=r; render(); ensureProfiles(r.map(x=>x.uid)); })); } }));
   st.unsubs.push(store.watchTeams(id,t=>{ st.teams=t; render(); }));
-  st.unsubs.push(store.watchMatches(id,m=>{ st.matches=m; render(); }));
+  st.unsubs.push(store.watchMatches(id,m=>{ st.matches=m; render(); ensureProfiles(matchUids()); }));
+  if(st.pending[id]) store.clearPending(id).catch(()=>{});
   try{ localStorage.setItem("ofm.last",id); }catch{}
 }
 
 /* ---------- events ---------- */
 const busy=async(btn,fn,errEl)=>{ if(btn) btn.disabled=true; if(errEl) errEl.textContent=""; try{ await fn(); }catch(e){ console.error(e); const msg=friendly(e); errEl?errEl.textContent=msg:toast(msg); } finally{ if(btn&&btn.isConnected) btn.disabled=false; } };
-const friendly=e=>{ const c=e?.code||""; if(c.includes("invalid-credential")||c.includes("wrong-password")||c.includes("user-not-found")) return "Wrong email or password."; if(c.includes("email-already")) return "That email is already registered."; if(c.includes("weak-password")) return "Password needs at least 6 characters."; if(c.includes("permission")) return "You don't have permission to do that (the match may be locked)."; return e?.message||"Something went wrong."; };
+const friendly=e=>{ const c=e?.code||""; if(c.includes("invalid-credential")||c.includes("wrong-password")||c.includes("user-not-found")) return "Wrong email or password."; if(c.includes("email-already")) return "That email is already registered."; if(c.includes("weak-password")) return "Password needs at least 6 characters."; if(c.includes("too-many")) return "Too many tries. Wait a minute and try again."; if(c.includes("permission")) return "Not allowed: only the two teams playing (or the organizer) can change this, and confirmed results are locked."; return e?.message||"Something went wrong."; };
 
 document.addEventListener("submit",async e=>{
   e.preventDefault(); const f=e.target, b=f.querySelector("button:not([type=button])");
   if(f.id==="authF") return busy(b,async()=>{ const reg=f.dataset.mode==="reg", em=$("#em").value.trim(), pw=$("#pw").value;
-    if(reg){ const nk=$("#nk").value.trim(); if(nk.length<2) throw Error("Pick a nickname (2+ letters)."); await store.register(em,pw,nk); } else await store.login(em,pw); },$("#aerr"));
-  if(f.id==="joinF") return busy(b,async()=>{ openLeague(await store.joinLeague($("#jc").value)); toast("Joined!"); },$("#jerr"));
+    if(reg){ const nk=$("#nk").value.trim(); if(nk.length<2) throw Error("Pick a nickname (2+ letters)."); if(!/^[\p{L}\p{N} ._'-]+$/u.test(nk)) throw Error("Use letters, numbers and spaces only."); await store.register(em,pw,nk); } else await store.login(em,pw); },$("#aerr"));
+  if(f.id==="joinF") return busy(b,async()=>{ const r=await store.joinLeague($("#jc").value); if(r.member) openLeague(r.id); else { toast("Request sent. The organizer will approve you."); render(); } },$("#jerr"));
   if(f.id==="createF") return busy(b,async()=>{ openLeague(await store.createLeague($("#ln").value.trim())); st.tab="league"; toast("League created. Share the code!"); },$("#cerr"));
   if(f.id==="setF") return busy(b,async()=>{ await store.updateLeague(st.lid,{name:$("#sn").value.trim(),ptsWin:+$("#pw1").value||0,ptsDraw:+$("#pd1").value||0,ptsLoss:+$("#pl1").value||0}); toast("Saved"); });
   if(f.id==="mF") return busy(b,async()=>{ const h=$("#mh").value,a=$("#ma").value; if(h===a) throw Error("Pick two different teams.");
+    if(!isAdmin()&&h!==myTeam()&&a!==myTeam()) throw Error("You can only enter results for your own team.");
     const hs=$("#ms1").value, as=$("#ms2").value; if(hs===""||as==="") throw Error("Enter both scores.");
-    const old=st.matches.find(x=>x.id===f.dataset.id), g=id=>$(id).value===""?null:+$(id).value, wk=$("#mw")?+$("#mw").value||null:null;
-    await store.saveResult(st.lid,{...(f.dataset.id?{id:f.dataset.id}:{week:wk,date:(wk&&cal().find(c=>c.week===wk)?.date)||new Date().toISOString().slice(0,10)}),home:h,away:a,hs:+hs,as:+as,hg:g("#mg1"),ag:g("#mg2"),status:old?.status==="final"?"final":"played"},"manual"); close(); toast("Result saved, everyone sees it now"); },$("#merr"));
+    const g=id=>$(id).value===""?null:+$(id).value, wk=$("#mw")?+$("#mw").value||null:null;
+    const base=f.dataset.id?{}:{home:h,away:a,week:wk,rotation:wk?rotOfWeek(wk):null,date:(wk&&cal().find(c=>c.week===wk)?.date)||new Date().toISOString().slice(0,10)};
+    await store.writeMatch(st.lid,f.dataset.id||null,{...base,...enterPatch(+hs,+as,g("#mg1"),g("#mg2"))},"manual"); close(); toast(isAdmin()?"Official result saved":"Saved. Waiting for the other team to confirm."); },$("#merr"));
   if(f.id==="tF") return busy(b,async()=>{ const old=st.teams.find(t=>t.id===f.dataset.id)||{}; const tiers={}; document.querySelectorAll(".trt").forEach(x=>{ if(x.value) tiers[x.dataset.r]=+x.value; });
     const {id:_i,...rest}=old; await store.saveTeam(st.lid,{...rest,id:f.dataset.id||undefined,name:$("#tn").value.trim(),players:[...document.querySelectorAll(".tpl")].map(x=>x.value.trim()).filter(Boolean),tiers,bonus:+$("#tb").value||0}); close(); });
   if(f.id==="schF") return busy(b,async()=>{ const ms=rotationSchedule(+$("#sr").value); await store.createMatches(st.lid,ms); close(); toast(`${ms.length} matches scheduled`); },$("#scherr"));
   if(f.id==="calF") return busy(b,async()=>{ const yr=+(cal()[0]?.date||new Date().toISOString()).slice(0,4); const c=parseCalendar($("#calT").value,yr); if(!c.length) throw Error("No dates found."); await store.updateLeague(st.lid,{calendar:c}); toast("Calendar saved"); });
+  if(f.id==="dspF") return busy(b,async()=>{ const note=$("#dn").value.trim(); if(!note) throw Error("Say what's wrong (e.g. the right score)."); await store.writeMatch(st.lid,f.dataset.id,{status:"disputed",disputedBy:me.uid,disputeNote:note.slice(0,200)},"dispute"); close(); toast("Dispute sent to the organizer"); },$("#derr"));
+  if(f.id==="rnF") return busy(b,async()=>{ await store.setAppName($("#an").value.trim()); close(); toast("App renamed"); },$("#rerr"));
 });
 
 document.addEventListener("change",async e=>{
   if(e.target.id==="sf"&&e.target.files[0]) await busy(null,async()=>{ const f=e.target.files[0]; scan.read=await shrink(f,1600,.8); scan.photo=await shrink(f,1000,.6);
     $("#sOut").innerHTML=`<img class="photo" src="${scan.photo.url}" alt="Score sheet photo">`; $("#sRead").disabled=false; },$("#serr"));
+  if(e.target.classList.contains("memTeam")) busy(null,async()=>{ await store.setTeamOf(st.lid,e.target.dataset.id,e.target.value); toast("Team updated"); });
 });
 
 document.addEventListener("click",async e=>{
   const el=e.target.closest("[data-act]"); if(!el) return; const act=el.dataset.act, id=el.dataset.id;
   if(act==="toggleAuth"){ const f=$("#authF"), reg=f.dataset.mode!=="reg"; f.dataset.mode=reg?"reg":"login"; $("#nickW").hidden=!reg; $("#nk").required=reg; $("#authT").textContent=reg?"Register":"Sign in"; $("#asub").textContent=reg?"Create account":"Sign in"; el.textContent=reg?"Have an account? Sign in":"New here? Register"; $("#pw").autocomplete=reg?"new-password":"current-password"; }
   if(act==="reset") busy(el,async()=>{ const em=$("#em").value.trim(); if(!em) throw Error("Type your email above first."); await store.resetPassword(em); $("#aerr").textContent=""; toast("Reset email sent"); },$("#aerr"));
+  if(act==="resend") busy(null,async()=>{ await store.resendVerify(); toast("Email sent. Check spam too."); });
   if(act==="logout"){ st.unsubs.forEach(u=>u()); st.view="home"; await store.logout(); }
   if(act==="open") openLeague(id);
   if(act==="home"){ st.unsubs.forEach(u=>u()); st.unsubs=[]; st.view="home"; st.league=null; history.replaceState(null,"",location.pathname); try{localStorage.removeItem("ofm.last")}catch{} render(); }
@@ -585,47 +676,59 @@ document.addEventListener("click",async e=>{
   if(act==="edit") editMatch(st.matches.find(m=>m.id===id));
   if(act==="newMatch") editMatch();
   if(act==="hist") showHist(id);
-  if(act==="photo"){ open(`<h3>Score sheet photo</h3><div id="ph" class="empty">Loading…</div><p><button class="btn" data-act="close">Close</button></p>`); const p=await store.getPhoto(st.lid,id);
-    $("#ph").outerHTML=p&&String(p.data).startsWith("data:image/")?`<p style="font-size:14px">Uploaded by <b>${esc(p.byName)}</b> · ${esc(fmtTime(p.at))}</p><img class="photo" alt="Score sheet" src="${esc(p.data)}">`:`<div class="empty">Photo not found.</div>`; }
-  if(act==="lock"){ const m=st.matches.find(x=>x.id===id); busy(el,()=>store.saveResult(st.lid,{id,status:m.status==="final"?"played":"final"},"lock")); }
+  if(act==="confirm") busy(el,async()=>{ await store.writeMatch(st.lid,id,{status:"official",confirmedBy:me.uid,confirmedAt:NOW},"confirm"); toast("Confirmed. It's official."); });
+  if(act==="dispute") open(`<form id="dspF" data-id="${esc(id)}"><h3>Dispute this score</h3><p style="font-size:14px;margin-top:0">The organizer gets it and decides. Your team can also enter the correct score.</p><label for="dn">What's wrong?</label><input id="dn" maxlength="200" placeholder="e.g. It was 7–5 for us"><div class="err" id="derr"></div><div class="row" style="margin-top:12px"><button class="btn dng">Send dispute</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
+  if(act==="official") busy(el,async()=>{ await store.writeMatch(st.lid,id,{status:"official",confirmedBy:me.uid,confirmedAt:NOW},"official"); toast("Made official"); });
+  if(act==="reopen"){ if(el.dataset.sure){ busy(el,()=>store.writeMatch(st.lid,id,{status:"disputed",disputedBy:me.uid,disputeNote:"Reopened by the organizer"},"reopen")); } else { el.dataset.sure=1; el.textContent="Tap again to reopen"; } }
+  if(act==="photo"){ open(`<h3>Score sheet photo</h3><div id="ph" class="empty">Loading…</div><p><button class="btn" data-act="close">Close</button></p>`); const p=await store.getPhoto(st.lid,id); if(p) await ensureProfiles([p.by]);
+    $("#ph").outerHTML=p&&String(p.data).startsWith("data:image/")?`<p style="font-size:14px">Uploaded by <b>${esc(nick(p.by))}</b> · ${esc(fmtTime(p.at))}</p><img class="photo" alt="Score sheet" src="${esc(p.data)}">`:`<div class="empty">Photo not found.</div>`; }
   if(act==="delMatch"){ if(el.dataset.sure){ busy(el,()=>store.deleteMatch(st.lid,id)); } else { el.dataset.sure=1; el.textContent="Tap again to delete"; } }
   if(act==="team") editTeam(st.teams.find(t=>t.id===id));
   if(act==="delTeam"){ if(el.dataset.sure){ await store.deleteTeam(st.lid,id); close(); } else { el.dataset.sure=1; el.textContent="Tap again to delete"; } }
   if(act==="schedule"){ if(st.teams.length<2) return toast("Add at least two teams first."); scheduleDlg(); }
-  if(act==="copyCode"){ const t=`Join "${st.league.name}" on ${$("#appName").textContent}: open the app, register, tap Join a league and enter code ${st.league.code}\n${location.href.split("#")[0]}`; try{ await navigator.clipboard.writeText(t); toast("Invite copied"); }catch{ toast("Code: "+st.league.code); } }
+  if(act==="copyCode"){ const t=`Join "${st.league.name}" on ${$("#appName").textContent}: open ${location.href.split("#")[0]} , register, tap Join a league and enter code ${st.league.code}`; try{ await navigator.clipboard.writeText(t); toast("Invite copied"); }catch{ toast("Code: "+st.league.code); } }
   if(act==="newCode"){ if(el.dataset.sure){ busy(el,async()=>{ await store.updateLeague(st.lid,{code:mkCode()}); toast("New code made. The old one stops working."); }); } else { el.dataset.sure=1; el.textContent="Tap again: old code stops working"; } }
+  if(act==="approve"){ const sel=document.querySelector(`.reqTeam[data-id="${CSS.escape(id)}"]`); busy(el,async()=>{ await store.approve(st.lid,id,sel?.value||""); toast("Approved"); }); }
+  if(act==="decline"){ if(el.dataset.sure){ busy(el,()=>store.decline(st.lid,id)); } else { el.dataset.sure=1; el.textContent="Tap again to decline"; } }
   if(act==="admin"){ const a=new Set(st.league.admins||[]); a.has(id)?a.delete(id):a.add(id); busy(el,()=>store.updateLeague(st.lid,{admins:[...a]})); }
-  if(act==="kick"){ if(el.dataset.sure){ busy(el,()=>store.mode==="live"?store.updateLeague(st.lid,{removeMember:id}):store.updateLeague(st.lid,{members:st.league.members.filter(u=>u!==id),admins:(st.league.admins||[]).filter(u=>u!==id)})); } else { el.dataset.sure=1; el.textContent="Tap again to remove"; } }
-  if(act==="scan"){ if(st.teams.length<2) return toast("Add at least two teams first."); scanDlg(); }
+  if(act==="kick"){ if(el.dataset.sure){ busy(el,()=>store.removeMember(st.lid,id)); } else { el.dataset.sure=1; el.textContent="Tap again to remove"; } }
+  if(act==="scan"){ if(st.teams.length<2) return toast("Add at least two teams first."); if(!isAdmin()&&!myTeam()) return toast("The organizer needs to link you to your team first."); scanDlg(); }
   if(act==="readScan") busy(el,async()=>{ el.textContent="Reading…"; try{ const r=await readSheet(scan.read.blob,st.teams.map(t=>t.name+" ("+(t.players||[]).filter(Boolean).join(", ")+")"));
       const num=v=>v!=null&&v!==""&&Number.isFinite(+v)?+v:""; scan.rows=r.results.map(x=>({home:matchTeam(x.home),away:matchTeam(x.away),hs:num(x.homePoints),as:num(x.awayPoints),hg:num(x.homeGoals),ag:num(x.awayGoals),week:x.week})); scanRows(r.notes); } finally{ el.textContent="Read sheet"; } },$("#serr"));
   if(act==="dropRow"){ syncRows(); scan.rows.splice(+id,1); scanRows(""); }
   if(act==="saveScan") busy(el,async()=>{ syncRows(); const bad=scan.rows.find(r=>r.home===r.away||r.hs===""||r.as===""); if(bad) throw Error("Each line needs two different teams and both scores.");
+      const adm=isAdmin(), t=myTeam(), rows=scan.rows.filter(r=>adm||r.home===t||r.away===t);
+      if(!rows.length) throw Error("None of these matches involve your team.");
       const pid=await store.savePhoto(st.lid,scan.photo.url); let n=0;
-      for(const r of scan.rows){ const ex=st.matches.find(m=>m.status!=="final"&&((m.home===r.home&&m.away===r.away)||(m.home===r.away&&m.away===r.home))&&m.hs==null) ;
-        const flip=ex&&ex.home!==r.home; const g=v=>v===""||v==null?null:+v; await store.saveResult(st.lid,{...(ex?{id:ex.id}:{week:+r.week||null,date:new Date().toISOString().slice(0,10)}),home:ex?ex.home:r.home,away:ex?ex.away:r.away,hs:+(flip?r.as:r.hs),as:+(flip?r.hs:r.as),hg:g(flip?r.ag:r.hg),ag:g(flip?r.hg:r.ag),status:"played",photoId:pid},"scan"); n++; }
-      close(); toast(`${n} result${n>1?"s":""} saved from the sheet`); },$("#serr"));
-  if(act==="switch"){ const us=await store.testUsers(); open(`<h3>Switch test player</h3><p style="font-size:14px">Pretend to be another player on this phone, to test “updated by” and permissions.</p>${us.map(u=>`<div class="lg" data-act="swTo" data-id="${esc(u.uid)}" role="button" tabindex="0"><b>${esc(u.nickname)}</b><span class="btn sm">${u.uid===me.uid?"Current":"Use"}</span></div>`).join("")}<p class="row"><button class="btn" data-act="newTest">+ Register another test player</button><button class="btn" data-act="close">Close</button></p>`); }
+      for(const r of rows){ const ex=st.matches.find(m=>eff(m)!=="official"&&eff(m)!=="auto"&&((m.home===r.home&&m.away===r.away)||(m.home===r.away&&m.away===r.home)));
+        if(ex&&!canEnter(ex)) continue;
+        const flip=ex&&ex.home!==r.home; const g=v=>v===""||v==null?null:+v;
+        const base=ex?{}:{home:r.home,away:r.away,week:+r.week||null,rotation:+r.week?rotOfWeek(+r.week):null,date:(+r.week&&cal().find(c=>c.week===+r.week)?.date)||new Date().toISOString().slice(0,10)};
+        await store.writeMatch(st.lid,ex?ex.id:null,{...base,...enterPatch(+(flip?r.as:r.hs),+(flip?r.hs:r.as),g(flip?r.ag:r.hg),g(flip?r.hg:r.ag)),photoId:pid},"scan"); n++; }
+      close(); toast(`${n} result${n!==1?"s":""} saved${scan.rows.length>n?` (${scan.rows.length-n} skipped: not your team or already official)`:""}`); },$("#serr"));
+  if(act==="switch"){ const us=await store.testUsers(); open(`<h3>Switch test player</h3><p style="font-size:14px">Pretend to be another player on this phone, to test approvals and confirmations.</p>${us.map(u=>`<div class="lg" data-act="swTo" data-id="${esc(u.uid)}" role="button" tabindex="0"><b>${esc(u.nickname)}</b><span class="btn sm">${u.uid===me.uid?"Current":"Use"}</span></div>`).join("")}<p class="row"><button class="btn" data-act="newTest">+ Register another test player</button><button class="btn" data-act="close">Close</button></p>`); }
   if(act==="swTo"){ close(); await store.switchTo(id); }
   if(act==="newTest"){ close(); st.unsubs.forEach(u=>u()); st.view="home"; await store.logout(); setTimeout(()=>$("[data-act=toggleAuth]")?.click(),50); }
   if(act==="rename"){ open(`<form id="rnF"><h3>Rename the app</h3><label for="an">App name</label><input id="an" maxlength="40" value="${esc($("#appName").textContent)}" required><div class="err" id="rerr"></div><div class="row" style="margin-top:12px"><button class="btn pri">Save</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`); }
 });
-document.addEventListener("submit",e=>{ if(e.target.id==="rnF") busy(e.target.querySelector("button"),async()=>{ await store.setAppName($("#an").value.trim()); close(); toast("App renamed"); },$("#rerr")); });
 document.addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.matches(".lg[role=button]")) e.target.click(); });
 function syncRows(){ document.querySelectorAll(".srow").forEach(r=>{ const i=+r.dataset.i, s=r.querySelectorAll("select"), n=r.querySelectorAll("input"); Object.assign(scan.rows[i],{home:s[0].value,away:s[1].value,hs:n[0].value,as:n[1].value,hg:n[2].value,ag:n[3].value}); }); }
 
 /* ---------- start ---------- */
 (async()=>{
-  try{ store=CONFIG.firebase?await firebaseStore(CONFIG.firebase):demoStore(); }
+  try{ store=CONFIG.firebase&&!/[?&]test\b/.test(location.search)?await firebaseStore(CONFIG.firebase):demoStore(); }
   catch(e){ console.error(e); $("#app").innerHTML=`<div class="card err">Could not connect to Firebase. Check the config. Starting in test mode.</div>`; store=demoStore(); }
   store.watchAppName(n=>{ const name=n||CONFIG.appName; $("#appName").textContent=name; document.title=name; });
-  let leaguesUnsub=null;
+  let leaguesUnsub=null, pendUnsub=null;
   store.onAuth(u=>{
     const changed=(u?.uid)!==(me?.uid); me=u;
-    if(changed){ leaguesUnsub?.(); leaguesUnsub=null; st.leagues=[]; st.unsubs.forEach(x=>x()); st.unsubs=[]; st.view="home";
-      if(u){ leaguesUnsub=store.watchMyLeagues(ls=>{ st.leagues=ls; if(st.view==="home") render(); }); let last=null; try{last=localStorage.getItem("ofm.last")}catch{} if(last) openLeague(last); } }
+    if(changed){ leaguesUnsub?.(); pendUnsub?.(); leaguesUnsub=pendUnsub=null; st.leagues=[]; st.pending={}; st.unsubs.forEach(x=>x()); st.unsubs=[]; st.view="home";
+      if(u){ leaguesUnsub=store.watchMyLeagues(ls=>{ st.leagues=ls; if(st.view==="home") render(); });
+        pendUnsub=store.watchPending(p=>{ st.pending=p; if(st.view==="home") render(); });
+        let last=null; try{last=localStorage.getItem("ofm.last")}catch{} if(last) openLeague(last); } }
     render();
   });
+  setInterval(()=>{ if(st.view==="league"&&!dlg.open&&!document.activeElement?.matches("input,select,textarea")) render(); },60000);
 })();
 }
 </script>

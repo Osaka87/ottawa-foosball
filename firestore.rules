@@ -1,4 +1,5 @@
 rules_version = '2';
+// Ottawa Foosball Master - security rules (paste into Firebase > Firestore > Rules > Publish)
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -6,49 +7,97 @@ service cloud.firestore {
     function league(lid) { return get(/databases/$(database)/documents/leagues/$(lid)).data; }
     function isMember(lid) { return signedIn() && uid() in league(lid).members; }
     function isAdmin(lid) { return signedIn() && (league(lid).ownerUid == uid() || uid() in league(lid).admins); }
+    function myTeam(lid) { return league(lid).get('teamOf', {}).get(uid(), '__none__'); }
+    function playsIn(lid, m) { return myTeam(lid) == m.home || myTeam(lid) == m.away; }
 
-    match /users/{u} { allow read: if signedIn(); allow write: if signedIn() && uid() == u; }
-    match /nicknames/{n} { allow read: if signedIn(); allow create: if signedIn() && request.resource.data.uid == uid(); }
+    // Profiles: the nickname must be the one this account reserved, so nobody can take another player's name.
+    match /users/{u} {
+      allow read: if signedIn();
+      allow write: if signedIn() && uid() == u
+        && getAfter(/databases/$(database)/documents/nicknames/$(request.resource.data.nickname.lower())).data.uid == uid();
+    }
+    // Nicknames are first come, first served, and can never be changed or taken over.
+    match /nicknames/{n} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == uid()
+        && getAfter(/databases/$(database)/documents/users/$(uid())).data.nickname.lower() == n;
+    }
     match /config/app {
       allow read: if true;
       allow create: if signedIn() && request.resource.data.ownerUid == uid();
-      allow update: if signedIn() && resource.data.ownerUid == uid();
+      allow update: if signedIn() && resource.data.ownerUid == uid() && request.resource.data.ownerUid == uid();
     }
     match /codes/{code} {
       allow get: if signedIn();
       allow create: if signedIn() && request.resource.data.ownerUid == uid();
       allow delete: if signedIn() && isAdmin(resource.data.leagueId);
     }
+
     match /leagues/{lid} {
       allow read: if signedIn() && uid() in resource.data.members;
       allow create: if signedIn() && request.resource.data.ownerUid == uid()
-                    && request.resource.data.members == [uid()] && request.resource.data.admins == [uid()];
-      // organizers change anything (except who the owner is)
+        && request.resource.data.members == [uid()] && request.resource.data.admins == [uid()];
+      // Only organizers change the league (members, teams of players, settings). The owner can't be removed.
       allow update: if isAdmin(lid) && request.resource.data.ownerUid == resource.data.ownerUid
-                    && resource.data.ownerUid in request.resource.data.members;
-      // a player joins: only adds themselves, and must know the current code
-      allow update: if signedIn()
-                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members','joinCode'])
-                    && request.resource.data.joinCode == resource.data.code
-                    && request.resource.data.members.hasAll(resource.data.members)
-                    && request.resource.data.members.size() == resource.data.members.size() + 1
-                    && uid() in request.resource.data.members;
+        && resource.data.ownerUid in request.resource.data.members;
       allow delete: if signedIn() && resource.data.ownerUid == uid();
 
+      // Join requests: you must know the current code; the organizer approves.
+      match /requests/{u} {
+        allow read: if signedIn() && (uid() == u || isAdmin(lid));
+        allow create, update: if signedIn() && uid() == u && request.resource.data.uid == u
+          && request.resource.data.code == league(lid).code
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.verified == request.auth.token.email_verified;
+        allow delete: if signedIn() && (uid() == u || isAdmin(lid));
+      }
+
       match /teams/{t} { allow read: if isMember(lid); allow write: if isAdmin(lid); }
+
       match /photos/{p} {
         allow read: if isMember(lid);
         allow create: if isMember(lid) && request.resource.data.by == uid();
         allow delete: if isAdmin(lid);
       }
+
       match /matches/{m} {
+        function d() { return request.resource.data; }
+        function changed() { return d().diff(resource.data).affectedKeys(); }
+        // A match players may still act on: not played yet, disputed, or entered less than 48 hours ago.
+        function isOpen() {
+          return resource.data.status == 'scheduled' || resource.data.status == 'disputed'
+            || (resource.data.status == 'pending' && request.time < resource.data.enteredAt + duration.value(48, 'h'));
+        }
+        function entering() {
+          return d().status == 'pending' && d().enteredBy == uid() && d().enteredTeam == myTeam(lid)
+            && d().enteredAt == request.time && d().updatedBy == uid();
+        }
+
         allow read: if isMember(lid);
-        allow create: if isAdmin(lid) || (isMember(lid) && request.resource.data.updatedBy == uid());
-        // every saved result is stamped with the real account that saved it
-        allow update: if isMember(lid) && request.resource.data.updatedBy == uid()
-                      && (resource.data.status != 'final' || isAdmin(lid))
-                      && (request.resource.data.status != 'final' || isAdmin(lid));
+
+        // Organizers: anything, always signed with their own account.
+        allow create: if isAdmin(lid);
+        allow update: if isAdmin(lid) && d().updatedBy == uid();
         allow delete: if isAdmin(lid);
+
+        // A player adds a result for a match of their own team (waits for the other team).
+        allow create: if isMember(lid) && playsIn(lid, d()) && entering();
+
+        // A player enters / corrects the score of their own team's match.
+        allow update: if isMember(lid) && playsIn(lid, resource.data) && isOpen() && entering()
+          && (resource.data.status != 'pending' || resource.data.enteredTeam == myTeam(lid))
+          && changed().hasOnly(['hs','as','hg','ag','status','enteredBy','enteredTeam','enteredAt','updatedBy','updatedAt',
+                                'photoId','disputedBy','disputeNote','confirmedBy','confirmedAt']);
+
+        // The OTHER team confirms or disputes.
+        allow update: if isMember(lid) && playsIn(lid, resource.data) && isOpen()
+          && resource.data.status == 'pending' && resource.data.enteredTeam != myTeam(lid) && d().updatedBy == uid()
+          && ((d().status == 'official' && d().confirmedBy == uid()
+                && changed().hasOnly(['status','confirmedBy','confirmedAt','updatedBy','updatedAt']))
+           || (d().status == 'disputed' && d().disputedBy == uid()
+                && changed().hasOnly(['status','disputedBy','disputeNote','updatedBy','updatedAt'])));
+
+        // History can only be added, never edited or deleted, and is always signed by the real account.
         match /history/{h} {
           allow read: if isMember(lid);
           allow create: if isMember(lid) && request.resource.data.by == uid();
