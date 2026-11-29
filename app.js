@@ -11,6 +11,15 @@ const CONFIG = {
 /* ======================================================== */
 
 const $ = s => document.querySelector(s);
+// tables for the night: name, colour class
+const TABLES=[...[1,2,3,4,5,6,7,8].map(n=>["Tornado "+n,"tY","🟡"]),["Bonzini","tR","🔴"],["Leonhart","tG","🟢"]];
+const tblCls=t=>(TABLES.find(x=>x[0]===t)||[])[1]||"";
+document.head.insertAdjacentHTML("beforeend",`<style>
+.tsel{width:auto;min-height:36px;padding:2px 8px;font:600 14px Barlow,sans-serif;border-radius:8px}
+.tY{background:#f2b51c!important;color:#111!important;border-color:#c99200!important}.tR{background:#c62828!important;color:#fff!important;border-color:#c62828!important}.tG{background:#2e7d32!important;color:#fff!important;border-color:#2e7d32!important}
+.chip.tY,.chip.tR,.chip.tG{font-weight:600}
+.psel{display:flex;gap:6px;align-items:center}.psel select{flex:1}.pen{flex:none;width:44px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:18px;cursor:pointer}
+</style>`);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const rid = (n=20) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => "abcdefghijkmnpqrstuvwxyz23456789"[b%32]).join("");
 const mkCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b%32]).join("");
@@ -77,6 +86,7 @@ function demoStore(){
     async deleteTeam(id,tid){ delete L(id).teams[tid]; save(); },
     async createMatches(id,list){ list.forEach(m=>{ const mid=rid(); L(id).matches[mid]={...m,id:mid,status:"scheduled"}; }); save(); },
     async deleteMatch(id,mid){ delete L(id).matches[mid]; save(); },
+    async setTable(id,mid,t){ const m=L(id).matches[mid], u=me(); if(t) m.table=t; else delete m.table; m.tableBy=u.uid; m.updatedBy=u.uid; m.updatedAt=Date.now(); save(); },
     async writeMatch(id,mid,patch,source){ const u=me(), l=L(id); mid=mid||rid(); const before=l.matches[mid]||null;
       const after={...(before||{}),...fill(patch),id:mid,updatedBy:u.uid,updatedAt:Date.now()}; l.matches[mid]=after;
       (l.history[mid]=l.history[mid]||[]).push({by:u.uid,at:Date.now(),source,note:patch.disputeNote||null,before:before?pick(before):null,after:pick(after)}); save(); return mid; },
@@ -155,6 +165,7 @@ async function firebaseStore(cfg){
     async deleteTeam(id,tid){ await deleteDoc(doc(db,"leagues",id,"teams",tid)); },
     async createMatches(id,arr){ for(let i=0;i<arr.length;i+=400){ const b=writeBatch(db); arr.slice(i,i+400).forEach(m=>b.set(doc(collection(db,"leagues",id,"matches")),{...m,status:"scheduled"})); await b.commit(); } },
     async deleteMatch(id,mid){ await deleteDoc(doc(db,"leagues",id,"matches",mid)); },
+    async setTable(id,mid,t){ await updateDoc(doc(db,"leagues",id,"matches",mid),{table:t||deleteField(),tableBy:cur.uid,updatedBy:cur.uid,updatedAt:serverTimestamp()}); },
     async writeMatch(id,mid,patch,source){ const ref=mid?doc(db,"leagues",id,"matches",mid):doc(collection(db,"leagues",id,"matches"));
       const prev=mid?(await getDoc(ref)).data():null;
       const after={...(prev||{}),...fill(patch),updatedBy:cur.uid,updatedAt:serverTimestamp()};
@@ -424,6 +435,8 @@ function statusLine(m){
 function matchHtml(m,adm){
   const e=eff(m), done=m.hs!=null&&m.as!=null&&e!=="scheduled";
   const acts=[];
+  const canTbl=adm||(inMatch(m)&&e!=="official"&&e!=="auto");
+  if(canTbl) acts.push(`<select class="tsel ${tblCls(m.table)}" data-id="${esc(m.id)}" aria-label="Table"><option value="">Pick table</option>${TABLES.map(([n,c,d])=>`<option value="${esc(n)}" class="${c}" ${m.table===n?"selected":""}>${d} ${esc(n)}</option>`).join("")}</select>`);
   if(canAnswer(m)){ acts.push(`<button class="btn sm pri" data-act="confirm" data-id="${esc(m.id)}">✓ Confirm</button>`); acts.push(`<button class="btn sm dng" data-act="dispute" data-id="${esc(m.id)}">Dispute</button>`); }
   if(canEnter(m)) acts.push(`<a data-act="edit" data-id="${esc(m.id)}">${e==="scheduled"?"Enter result":e==="disputed"?"Enter corrected score":"Edit"}</a>`);
   if(adm&&(e==="pending"||e==="disputed")) acts.push(`<a data-act="official" data-id="${esc(m.id)}">Make official</a>`);
@@ -432,7 +445,7 @@ function matchHtml(m,adm){
   if(m.photoId) acts.push(`<a data-act="photo" data-id="${esc(m.photoId)}">Sheet photo</a>`);
   if(adm) acts.push(`<a data-act="delMatch" data-id="${esc(m.id)}">Delete</a>`);
   return `<div class="match ${e}"><div class="t">${esc(tname(m.home))}</div><div class="score ${done?"":"pend"}">${done?`${esc(m.hs)} – ${esc(m.as)}`:"vs"}</div><div class="t r">${esc(tname(m.away))}</div>
-    <div class="meta">${done&&(m.hg!=null||m.ag!=null)?`<span>Goals ${esc(m.hg??"–")}–${esc(m.ag??"–")}</span>`:""}${statusLine(m)}</div>
+    <div class="meta">${m.table&&!canTbl?`<span class="chip ${tblCls(m.table)}">${esc(m.table)}</span>`:""}${done&&(m.hg!=null||m.ag!=null)?`<span>Goals ${esc(m.hg??"–")}–${esc(m.ag??"–")}</span>`:""}${statusLine(m)}</div>
     ${acts.length?`<div class="meta acts">${acts.join("")}</div>`:""}</div>`;
 }
 function attention(){
@@ -568,6 +581,8 @@ function sheetForm(m,pre){
   const adm=isAdmin(), t=myTeam(), s=pre?.sheet||m?.sheet||emptySheet();
   if(!s.t1){ s.t1=m?.home||(adm?st.teams[0]?.id:t); s.t2=m?.away||st.teams.find(x=>x.id!==s.t1)?.id; }
   const roster=id=>(st.teams.find(x=>x.id===id)?.players||[]);
+  const fit=(id,a)=>a.map(n=>{ const k=norm(n); if(!k) return n; return roster(id).find(p=>norm(p)===k)||roster(id).find(p=>norm(p).startsWith(k)||k.startsWith(norm(p)))||n; });
+  s.l1=fit(s.t1,s.l1); s.l2=fit(s.t2,s.l2);
   if(!pre?.keep&&!s.l1.some(Boolean)) s.l1=[0,1,2].map(i=>roster(s.t1)[i]||""); if(!pre?.keep&&!s.l2.some(Boolean)) s.l2=[0,1,2].map(i=>roster(s.t2)[i]||"");
   const v=x=>esc(has(x)?x:""), lock=!!m&&!adm;
   const gi=(k,val,serve)=>`<input class="gi${serve?" srv":""}" data-k="${k}" type="number" inputmode="numeric" min="0" max="20" value="${v(val)}" aria-label="goals">`;
@@ -579,8 +594,7 @@ function sheetForm(m,pre){
    ${m?.week?`<p style="margin:0;color:var(--mute)">Week ${esc(m.week)}${m.date?" · "+esc(fmtDate(m.date)):""}</p>`:`<label for="shw">Week (optional)</label><input id="shw" type="number" min="1" max="99" inputmode="numeric" value="${v(pre?.week)}">`}
    <div class="two" style="margin-top:8px"><div><label>Team 1</label><select id="sht1" ${lock?"disabled":""}>${teamOpts(s.t1)}</select></div><div><label>Team 2</label><select id="sht2" ${lock?"disabled":""}>${teamOpts(s.t2)}</select></div></div>
    ${!lock?`<p style="margin:4px 0 0"><a class="lnk" data-act="swapSides">Swap Team 1 / Team 2</a> if the paper has them the other way round.</p>`:""}
-   <datalist id="dl1">${roster(s.t1).map(p=>`<option value="${esc(p)}">`).join("")}</datalist><datalist id="dl2">${roster(s.t2).map(p=>`<option value="${esc(p)}">`).join("")}</datalist>
-   <div class="two">${[1,2].map(sd=>`<div>${[0,1,2].map(i=>`<label for="l${sd}${i}">Player ${i+1}</label><input id="l${sd}${i}" class="lp" data-k="l${sd}.${i}" list="dl${sd}" maxlength="30" value="${v(s["l"+sd][i])}">`).join("")}</div>`).join("")}</div>
+   <div class="two">${[1,2].map(sd=>`<div>${[0,1,2].map(i=>`<label for="l${sd}${i}">Player ${i+1}</label><div class="psel"><select id="l${sd}${i}" class="lp" data-k="l${sd}.${i}">${playerOpts(roster(s["t"+sd]),s["l"+sd][i])}</select><button type="button" class="pen" data-act="subName" data-id="l${sd}${i}" aria-label="Write a different name (sub)">✏️</button></div>`).join("")}</div>`).join("")}</div>
    <p style="font-size:13px;color:var(--mute);margin:8px 0 0">Type the goals of each game; points are worked out for you. ${BALL} and the darker box = team that starts with the ball.</p>
    <div class="sg-h">Specialty: Goalie War, 5-Bar Pass or Forward Shootout <small>coin flip decides game, loser serves</small></div>
    ${specRulesHtml()?`<details class="rules"><summary>Specialty game rules</summary>${specRulesHtml()}</details>`:adm?`<p style="font-size:13px;color:var(--mute);margin:2px 0">Tip: add the specialty game rules in the League tab.</p>`:""}
@@ -598,6 +612,8 @@ function sheetForm(m,pre){
   sheetLive();
 }
 let shState=null;
+const playerOpts=(ro,cur)=>{ const names=[...ro.filter(Boolean)]; if(cur&&!names.includes(cur)) names.push(cur);
+  return `<option value="">– Player –</option>`+names.map(n=>`<option value="${esc(n)}" ${n===cur?"selected":""}>${esc(n)}${ro.includes(n)?"":" (sub)"}</option>`).join(""); };
 function readSheetForm(){
   const s=JSON.parse(JSON.stringify(shState.sheet));
   document.querySelectorAll("#shF [data-k]").forEach(el=>{ const p=el.dataset.k.split("."); let o=s; for(let i=0;i<p.length-1;i++) o=o[p[i]]; const k=p[p.length-1]; o[k]=el.classList.contains("gi")?(el.value===""?null:+el.value):el.value.trim(); });
@@ -709,6 +725,7 @@ document.addEventListener("change",async e=>{
   if(e.target.id==="sht1"||e.target.id==="sht2"){ const x=readSheetForm(); const ro=id=>(st.teams.find(t=>t.id===id)?.players||[]); if(e.target.id==="sht1") x.l1=[0,1,2].map(i=>ro(x.t1)[i]||""); else x.l2=[0,1,2].map(i=>ro(x.t2)[i]||""); sheetForm(shState.m,{...(shState.pre||{}),sheet:x,keep:1}); return; }
   if(e.target.id==="sf"&&e.target.files[0]) await busy(null,async()=>{ const f=e.target.files[0]; scan.read=await shrink(f,1600,.8); scan.photo=await shrink(f,1000,.6);
     $("#sOut").innerHTML=`<img class="photo" src="${scan.photo.url}" alt="Score sheet photo">`; $("#sRead").disabled=false; },$("#serr"));
+  if(e.target.classList.contains("tsel")){ const sel=e.target; sel.className="tsel "+tblCls(sel.value); busy(null,async()=>{ await store.setTable(st.lid,sel.dataset.id,sel.value); toast(sel.value?"Table: "+sel.value:"Table cleared"); }); }
   if(e.target.classList.contains("memTeam")) busy(null,async()=>{ await store.setTeamOf(st.lid,e.target.dataset.id,e.target.value); toast("Team updated"); });
 });
 
@@ -731,6 +748,7 @@ document.addEventListener("click",async e=>{
   if(act==="prot"){ st.prot=id; render(); }
   if(act==="swapSides"){ const x=readSheetForm(); [x.t1,x.t2]=[x.t2,x.t1]; [x.l1,x.l2]=[x.l2,x.l1]; sheetForm(shState.m,{...(shState.pre||{}),sheet:x,keep:1}); }
   if(act==="hist") showHist(id);
+  if(act==="subName"){ const sel=$("#"+id); const n=(prompt("Player name (for a sub or a fix):",sel.value)||"").trim().slice(0,30); if(n){ if(![...sel.options].some(o=>o.value===n)) sel.add(new Option(n+" (sub)",n)); sel.value=n; sheetLive(); } }
   if(act==="confirm") busy(el,async()=>{ await store.writeMatch(st.lid,id,{status:"official",confirmedBy:me.uid,confirmedAt:NOW},"confirm"); toast("Confirmed. It's official."); });
   if(act==="dispute") open(`<form id="dspF" data-id="${esc(id)}"><h3>Dispute this score</h3><p style="font-size:14px;margin-top:0">The organizer gets it and decides. Your team can also enter the correct score.</p><label for="dn">What's wrong?</label><input id="dn" maxlength="200" placeholder="e.g. It was 7–5 for us"><div class="err" id="derr"></div><div class="row" style="margin-top:12px"><button class="btn dng">Send dispute</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
   if(act==="official") busy(el,async()=>{ await store.writeMatch(st.lid,id,{status:"official",confirmedBy:me.uid,confirmedAt:NOW},"official"); toast("Made official"); });
