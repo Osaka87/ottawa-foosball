@@ -88,7 +88,7 @@ service cloud.firestore {
         allow update: if isMember(lid) && playsIn(lid, resource.data) && isOpen() && entering()
           && (resource.data.status != 'pending' || resource.data.enteredTeam == myTeam(lid))
           && changed().hasOnly(['hs','as','hg','ag','status','enteredBy','enteredTeam','enteredAt','updatedBy','updatedAt',
-                                'photoId','disputedBy','disputeNote','confirmedBy','confirmedAt']);
+                                'photoId','sheet','disputedBy','disputeNote','confirmedBy','confirmedAt']);
 
         // The OTHER team confirms or disputes.
         allow update: if isMember(lid) && playsIn(lid, resource.data) && isOpen()
