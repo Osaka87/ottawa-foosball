@@ -496,7 +496,7 @@ function resultsView(adm){
   entries.forEach(c=>{
     if(sel!=="all"&&(!c.week||String(c.rotation)!==sel)) return;
     if(c.week){ shown.add(c.week); const ms=(byWeek[c.week]||[]).sort(tierSort);
-      out+=`<div class="wk ${c.date===today?"now":""}">${esc(c.label)}${c.date?" · "+esc(fmtDate(c.date)):""}</div>${ms.map(m=>matchHtml(m,adm)).join("")||`<div class="empty" style="padding:10px">No matches scheduled.</div>`}`; }
+      out+=`<div class="wk ${c.date===today?"now":""}" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${esc(c.label)}${c.date?" · "+esc(fmtDate(c.date)):""}</span>${ms.length?`<button class="btn sm" style="min-height:32px;padding:2px 10px;flex:none" data-act="xlsxWeek" data-id="${esc(c.week)}" aria-label="Export week ${esc(c.week)} to Excel">⬇ Excel</button>`:""}</div>${ms.map(m=>matchHtml(m,adm)).join("")||`<div class="empty" style="padding:10px">No matches scheduled.</div>`}`; }
     else out+=`<div class="night ${c.date<today?"past":""}"><b>${esc(fmtDate(c.date))}</b> · ${esc(c.label)}</div>`;
   });
   const extra=st.matches.filter(m=>!m.week||(sel==="all"&&!cal().some(c=>c.week===m.week)));
@@ -642,7 +642,8 @@ function sheetForm(m,pre){
    <div class="sg-tot" id="shTot"></div>
    ${pre?.written?`<p id="shCheck" style="font-size:14px"></p>`:""}
    <p class="vhide" style="font-size:14px;color:var(--mute)">${adm?"As organizer, your result is official right away.":"The other team must confirm before it counts (or it confirms itself after 48 hours)."} Saved under <b>${esc(me.nickname)}</b>. <a class="lnk" data-act="quickEntry" data-id="${esc(m?.id||"")}">Enter totals only instead</a></p>
-   <div class="err" id="sherr"></div><div class="row"><button class="btn pri">Save result</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
+   <div class="err" id="sherr"></div><div class="row"><button class="btn pri">Save result</button><button type="button" class="btn" data-act="close">Cancel</button></div>
+   <div class="row" style="margin-top:10px"><button type="button" class="btn sm" data-act="xlsx">⬇ Export to Excel</button><button type="button" class="btn sm dng vhide" data-act="resetSheet">Reset all scores</button></div></form>`);
   shState={sheet:s,written:pre?.written||null,photo:pre?.photo||null,m,pre,view};
   if(view) document.querySelectorAll("#shF input,#shF select").forEach(x=>x.disabled=true);
   sheetLive();
@@ -665,6 +666,59 @@ function sheetLive(){
   const w=shState.written, c=$("#shCheck");
   if(c&&w){ const ok=(w.points?.[0]==null||w.points[0]===r.p1)&&(w.points?.[1]==null||w.points[1]===r.p2)&&(w.goals?.[0]==null||w.goals[0]===r.g1)&&(w.goals?.[1]==null||w.goals[1]===r.g2);
     c.innerHTML=ok?`<span class="okm">✓ Matches the totals written on the sheet (${esc(w.points?.[0]??"?")}–${esc(w.points?.[1]??"?")} points).</span>`:`<span class="err">The sheet's own totals say ${esc(w.points?.[0]??"?")}–${esc(w.points?.[1]??"?")} points, ${esc(w.goals?.[0]??"?")}–${esc(w.goals?.[1]??"?")} goals. Check the games above.</span>`; }
+}
+
+/* ---------- Excel export (small built-in .xlsx writer, no download needed) ---------- */
+const CRC=(()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; t[n]=c>>>0; } return t; })();
+const crc32=b=>{ let c=0xFFFFFFFF; for(let i=0;i<b.length;i++) c=CRC[(c^b[i])&255]^(c>>>8); return (c^0xFFFFFFFF)>>>0; };
+function zip(files){ const enc=new TextEncoder(), parts=[], cen=[]; let off=0;
+  for(const [name,txt] of files){ const n=enc.encode(name), d=enc.encode(txt), c=crc32(d);
+    const h=new DataView(new ArrayBuffer(30)); h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint32(14,c,true); h.setUint32(18,d.length,true); h.setUint32(22,d.length,true); h.setUint16(26,n.length,true);
+    parts.push(new Uint8Array(h.buffer),n,d);
+    const e=new DataView(new ArrayBuffer(46)); e.setUint32(0,0x02014b50,true); e.setUint16(4,20,true); e.setUint16(6,20,true); e.setUint32(16,c,true); e.setUint32(20,d.length,true); e.setUint32(24,d.length,true); e.setUint16(28,n.length,true); e.setUint32(42,off,true);
+    cen.push(new Uint8Array(e.buffer),n); off+=30+n.length+d.length; }
+  const cs=cen.reduce((a,x)=>a+x.length,0), end=new DataView(new ArrayBuffer(22)); end.setUint32(0,0x06054b50,true); end.setUint16(8,files.length,true); end.setUint16(10,files.length,true); end.setUint32(12,cs,true); end.setUint32(16,off,true);
+  return new Blob([...parts,...cen,new Uint8Array(end.buffer)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}); }
+function xlsxBlob(rows,sheetName){
+  const x=v=>String(v).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])), col=i=>String.fromCharCode(65+i);
+  const data=rows.map((r,ri)=>`<row r="${ri+1}">${r.map((v,ci)=>v==null||v===""?"":typeof v==="number"?`<c r="${col(ci)}${ri+1}"><v>${v}</v></c>`:`<c r="${col(ci)}${ri+1}" t="inlineStr"${ri===0||String(v).startsWith("TOTAL")?' s="1"':""}><is><t>${x(v)}</t></is></c>`).join("")}</row>`).join("");
+  return zip([["[Content_Types].xml",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ["_rels/.rels",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ["xl/workbook.xml",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${x(sheetName.slice(0,31))}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ["xl/_rels/workbook.xml.rels",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ["xl/styles.xml",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ["xl/worksheets/sheet1.xml",`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="30" customWidth="1"/><col min="2" max="2" width="22" customWidth="1"/><col min="3" max="4" width="10" customWidth="1"/><col min="5" max="6" width="22" customWidth="1"/></cols><sheetData>${data}</sheetData></worksheet>`]]); }
+// rows for one score sheet (header, every game, totals)
+function gameRows(s){
+  const r=calcSheet(s), n1=tname(s.t1), n2=tname(s.t2);
+  const P=(sd,i)=>s["l"+sd][i]||"P"+(i+1), win=x=>!has(x.g1)||!has(x.g2)?"":+x.g1>+x.g2?n1:+x.g2>+x.g1?n2:"Tie";
+  const g=x=>[has(x.g1)?+x.g1:"",has(x.g2)?+x.g2:""];
+  const rows=[["Game",n1,"Goals","Goals",n2,"Won by"]];
+  s.spec.forEach((x,i)=>rows.push([`Specialty ${i+1}: ${specName(x.type)}`,P(1,i),...g(x),P(2,SPEC_OPP[i]),win(x)]));
+  rows.push(["Roto Doubles","Team",...g(s.rd),"Team",win(s.rd)]);
+  s.sg.forEach((x,i)=>rows.push([`Singles ${i+1}`,P(1,i),...g(x),P(2,i),win(x)]));
+  rows.push(["Roto 2 Ball Rollerball","Team",...g(s.rb),"Team",win(s.rb)]);
+  ["a","b"].forEach(k=>s["d"+k].forEach((x,i)=>rows.push([`Doubles set ${k.toUpperCase()} game ${i+1}`,DBL[k].t1[i].map(j=>P(1,j)).join(" & "),...g(x),DBL[k].t2[i].map(j=>P(2,j)).join(" & "),win(x)])));
+  rows.push(["TOTAL points",n1,r.p1,r.p2,n2,r.p1>r.p2?n1:r.p2>r.p1?n2:"Tie"],["TOTAL goals",n1,r.g1,r.g2,n2,""]);
+  return rows;
+}
+const statusTxt=m=>eff(m)==="scheduled"&&m.draft?"In progress":({scheduled:"Not played",pending:"Waiting for confirmation",disputed:"Disputed",official:"Official",auto:"Official (auto)"}[eff(m)]||eff(m));
+function saveXlsx(rows,name){ name=name.replace(/[^\w-]+/g,"_");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(xlsxBlob(rows,name)); a.download=name+".xlsx"; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000);
+  toast("Excel file saved to Downloads"); }
+function exportSheet(){
+  const s=readSheetForm(), m=shState.m;
+  const rows=[...gameRows(s),[],["League",st.league?.name||""],["Week",m?.week??""],["Date",m?.date?fmtDate(m.date):""],["Table",m?.table||""],["Status",m?statusTxt(m):"New"],["Exported",fmtTime(Date.now())]];
+  saveXlsx(rows,`${m?.week?"Week"+m.week+"_":""}${tname(s.t1)}_vs_${tname(s.t2)}`);
+}
+function exportWeek(w){
+  const c=cal().find(x=>x.week===+w), ms=st.matches.filter(m=>m.week===+w);
+  if(!ms.length) return toast("No games this week.");
+  const rows=[[`${st.league?.name||""} · Week ${w}${c?.date?" · "+fmtDate(c.date):""}`],["Team 1","Points","Points","Team 2","Goals","Status","Table"]];
+  ms.forEach(m=>rows.push([tname(m.home),m.hs??"",m.as??"",tname(m.away),m.hg!=null?`${m.hg}-${m.ag}`:"",statusTxt(m),m.table||""]));
+  ms.forEach(m=>{ const sh=m.sheet||m.draft; if(!sh) return; rows.push([],[`${tname(m.home)} vs ${tname(m.away)}${m.sheet?"":" (in progress)"}`],...gameRows(sh)); });
+  rows.push([],["Exported",fmtTime(Date.now())]);
+  saveXlsx(rows,`Week${w}_${st.league?.name||"league"}`);
 }
 
 /* ---------- individual stats ---------- */
@@ -793,6 +847,10 @@ document.addEventListener("click",async e=>{
   if(act==="prot"){ st.prot=id; render(); }
   if(act==="swapSides"){ const x=readSheetForm(); [x.t1,x.t2]=[x.t2,x.t1]; [x.l1,x.l2]=[x.l2,x.l1]; sheetForm(shState.m,{...(shState.pre||{}),sheet:x,keep:1}); }
   if(act==="hist") showHist(id);
+  if(act==="xlsx") exportSheet();
+  if(act==="xlsxWeek") exportWeek(id);
+  if(act==="resetSheet"){ if(el.dataset.sure){ document.querySelectorAll("#shF input.gi").forEach(x=>x.value=""); document.querySelectorAll("#shF .dsave.ok").forEach(x=>x.classList.remove("ok")); delete el.dataset.sure; el.textContent="Reset all scores"; sheetLive(); toast("All scores cleared. Tap 💾 or Save result to keep it."); }
+    else { el.dataset.sure=1; el.textContent="Tap again to clear every score"; setTimeout(()=>{ if(el.isConnected&&el.dataset.sure){ delete el.dataset.sure; el.textContent="Reset all scores"; } },4000); } }
   if(act==="pickMyTeam"){ st.autoTried=st.lid+me.uid; st.teamAsk=null; if(!id){ render(); toast("The organizer will link you to your team."); return; }
     busy(el,async()=>{ await store.setTeamOf(st.lid,me.uid,id); render(); toast("Your team: "+tname(id)); }); }
   if(act==="check"){ const m=st.matches.find(x=>x.id===id); if(m) sheetForm(m,{view:1}); }
