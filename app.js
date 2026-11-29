@@ -18,6 +18,10 @@ document.head.insertAdjacentHTML("beforeend",`<style>
 .tsel{width:auto;min-height:36px;padding:2px 8px;font:600 14px Barlow,sans-serif;border-radius:8px}
 .tY{background:#f2b51c!important;color:#111!important;border-color:#c99200!important}.tR{background:#c62828!important;color:#fff!important;border-color:#c62828!important}.tG{background:#2e7d32!important;color:#fff!important;border-color:#2e7d32!important}
 .chip.tY,.chip.tR,.chip.tG{font-weight:600}
+.sg-row{grid-template-columns:minmax(0,1fr) 50px 10px 50px 20px 40px!important}.sg-row .gi{padding:6px 0}
+.dsave{width:40px;height:40px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:17px;cursor:pointer;padding:0}.dsave.ok{background:#2e7d32;border-color:#2e7d32;color:#fff}
+.orgbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}.btn.on{background:var(--ink);color:var(--bg)}
+#shF.view .pen,#shF.view .dsave,#shF.view .row .btn.pri,#shF.view .vhide{display:none}
 .psel{display:flex;gap:6px;align-items:center}.psel select{flex:1}.pen{flex:none;width:44px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:18px;cursor:pointer}
 </style>`);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -86,6 +90,7 @@ function demoStore(){
     async deleteTeam(id,tid){ delete L(id).teams[tid]; save(); },
     async createMatches(id,list){ list.forEach(m=>{ const mid=rid(); L(id).matches[mid]={...m,id:mid,status:"scheduled"}; }); save(); },
     async deleteMatch(id,mid){ delete L(id).matches[mid]; save(); },
+    async saveDraft(id,mid,sh){ const m=L(id).matches[mid], u=me(); m.draft=sh; m.draftBy=u.uid; m.draftAt=Date.now(); m.updatedBy=u.uid; m.updatedAt=Date.now(); save(); },
     async setTable(id,mid,t){ const m=L(id).matches[mid], u=me(); if(t) m.table=t; else delete m.table; m.tableBy=u.uid; m.updatedBy=u.uid; m.updatedAt=Date.now(); save(); },
     async writeMatch(id,mid,patch,source){ const u=me(), l=L(id); mid=mid||rid(); const before=l.matches[mid]||null;
       const after={...(before||{}),...fill(patch),id:mid,updatedBy:u.uid,updatedAt:Date.now()}; l.matches[mid]=after;
@@ -165,6 +170,7 @@ async function firebaseStore(cfg){
     async deleteTeam(id,tid){ await deleteDoc(doc(db,"leagues",id,"teams",tid)); },
     async createMatches(id,arr){ for(let i=0;i<arr.length;i+=400){ const b=writeBatch(db); arr.slice(i,i+400).forEach(m=>b.set(doc(collection(db,"leagues",id,"matches")),{...m,status:"scheduled"})); await b.commit(); } },
     async deleteMatch(id,mid){ await deleteDoc(doc(db,"leagues",id,"matches",mid)); },
+    async saveDraft(id,mid,sh){ await updateDoc(doc(db,"leagues",id,"matches",mid),{draft:sh,draftBy:cur.uid,draftAt:serverTimestamp(),updatedBy:cur.uid,updatedAt:serverTimestamp()}); },
     async setTable(id,mid,t){ await updateDoc(doc(db,"leagues",id,"matches",mid),{table:t||deleteField(),tableBy:cur.uid,updatedBy:cur.uid,updatedAt:serverTimestamp()}); },
     async writeMatch(id,mid,patch,source){ const ref=mid?doc(db,"leagues",id,"matches",mid):doc(collection(db,"leagues",id,"matches"));
       const prev=mid?(await getDoc(ref)).data():null;
@@ -320,7 +326,10 @@ function sheetFromScan(j){
 /* ---------- app state ---------- */
 let store, me=null;
 const st={view:"home",lid:null,tab:"standings",rot:null,rrot:null,prot:null,league:null,teams:[],matches:[],requests:[],leagues:[],pending:{},profiles:{},unsubs:[]};
-const isAdmin=()=>!!(st.league&&me&&(st.league.ownerUid===me.uid||(st.league.admins||[]).includes(me.uid)));
+const realAdmin=()=>!!(st.league&&me&&(st.league.ownerUid===me.uid||(st.league.admins||[]).includes(me.uid)));
+// organizer powers only while "Organizer mode" is on; otherwise the organizer acts like a player of their own team
+let orgMode=(()=>{ try{ return localStorage.getItem("ofm.org")==="1"; }catch{ return false; } })();
+const isAdmin=()=>realAdmin()&&orgMode;
 const tname=id=>st.teams.find(t=>t.id===id)?.name||(id==="organizer"?"Organizer":"Unknown team");
 const nick=uid=>uid?(st.profiles[uid]?.nickname||"…"):"";
 const H48=48*3600e3;
@@ -331,7 +340,7 @@ const inMatch=m=>{ const t=myTeam(); return !!t&&(m.home===t||m.away===t); };
 const canEnter=m=>{ if(isAdmin()) return true; if(!inMatch(m)) return false; const e=eff(m); return e==="scheduled"||e==="disputed"||(e==="pending"&&m.enteredTeam===myTeam()); };
 const canAnswer=m=>eff(m)==="pending"&&inMatch(m)&&m.enteredTeam!==myTeam();
 async function ensureProfiles(uids){ const miss=[...new Set(uids.filter(u=>u&&!st.profiles[u]))]; if(!miss.length) return; Object.assign(st.profiles,await store.profiles(miss)); render(); }
-const matchUids=()=>st.matches.flatMap(m=>[m.enteredBy,m.confirmedBy,m.disputedBy,m.updatedBy]);
+const matchUids=()=>st.matches.flatMap(m=>[m.enteredBy,m.confirmedBy,m.disputedBy,m.updatedBy,m.draftBy]);
 
 /* ---------- render ---------- */
 function render(){
@@ -404,7 +413,8 @@ function leagueView(){
   if(st.tab==="league") body=settingsView(adm);
   return `<div class="row"><button class="btn sm" data-act="home">‹ Leagues</button><div class="grow"></div><span class="chip live">● Live</span></div>
   <h2 style="margin-top:12px;margin-bottom:2px">${esc(L.name)}</h2>
-  <p style="margin:0;font-size:14px;color:var(--mute)">${adm?"You're the organizer":"Player"}${t?` · Your team: <b>${esc(tname(t))}</b>`:adm?"":" · Not linked to a team yet"}</p>
+  ${realAdmin()?`<div class="orgbar"><button class="btn sm ${orgMode?"on":""}" data-act="orgMode">Organizer mode: ${orgMode?"ON":"OFF"}</button><small style="color:var(--mute)">${orgMode?"You can edit every game and the league.":"You act as a player: only your team's games."}</small></div>`:""}
+  <p style="margin:0;font-size:14px;color:var(--mute)">${realAdmin()?"You're the organizer":"Player"}${t?` · Your team: <b>${esc(tname(t))}</b>`:adm?"":" · Not linked to a team yet"}</p>
   <div class="tabs" role="tablist">${tabs.map(([k,v])=>`<button class="tab" role="tab" aria-selected="${st.tab===k}" data-act="tab" data-id="${k}">${v}${k==="results"&&att?` <span class="chip live">${att}</span>`:""}</button>`).join("")}</div>${body}`;
 }
 const pills=(cur,items,act="rot")=>`<div class="pills">${items.map(([v,l])=>`<button class="pill" aria-pressed="${String(cur)===String(v)}" data-act="${act}" data-id="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
@@ -430,6 +440,7 @@ function statusLine(m){
   if(e==="disputed") return `<span class="chip bad">Disputed</span><span>by <b>${esc(nick(m.disputedBy))}</b>${m.disputeNote?`: “${esc(m.disputeNote)}”`:""}</span>`;
   if(e==="auto") return `<span class="chip final">Official ✓</span><span>Entered by ${who}, auto-confirmed after 48h</span>`;
   if(e==="official") return `<span class="chip final">Official ✓</span><span>${m.enteredBy?`Entered by ${who}`:""}${m.confirmedBy&&m.confirmedBy!==m.enteredBy?` · confirmed by <b>${esc(nick(m.confirmedBy))}</b>`:""}</span>`;
+  if(m.draft) return `<span class="chip live">In progress</span><span>being filled in by <b>${esc(nick(m.draftBy))}</b></span>`;
   return "";
 }
 function matchHtml(m,adm){
@@ -438,9 +449,10 @@ function matchHtml(m,adm){
   const canTbl=adm||(inMatch(m)&&e!=="official"&&e!=="auto");
   if(canTbl) acts.push(`<select class="tsel ${tblCls(m.table)}" data-id="${esc(m.id)}" aria-label="Table"><option value="">Pick table</option>${TABLES.map(([n,c,d])=>`<option value="${esc(n)}" class="${c}" ${m.table===n?"selected":""}>${d} ${esc(n)}</option>`).join("")}</select>`);
   if(canAnswer(m)){ acts.push(`<button class="btn sm pri" data-act="confirm" data-id="${esc(m.id)}">✓ Confirm</button>`); acts.push(`<button class="btn sm dng" data-act="dispute" data-id="${esc(m.id)}">Dispute</button>`); }
-  if(canEnter(m)) acts.push(`<a data-act="edit" data-id="${esc(m.id)}">${e==="scheduled"?"Enter result":e==="disputed"?"Enter corrected score":"Edit"}</a>`);
+  if(canEnter(m)) acts.push(`<a data-act="edit" data-id="${esc(m.id)}">${e==="scheduled"?(m.draft?"Continue result":"Enter result"):e==="disputed"?"Enter corrected score":"Edit"}</a>`);
   if(adm&&(e==="pending"||e==="disputed")) acts.push(`<a data-act="official" data-id="${esc(m.id)}">Make official</a>`);
   if(adm&&(e==="official"||e==="auto")) acts.push(`<a data-act="reopen" data-id="${esc(m.id)}">Reopen</a>`);
+  if(!canEnter(m)) acts.push(`<a data-act="check" data-id="${esc(m.id)}">Check result</a>`);
   if(m.updatedBy) acts.push(`<a data-act="hist" data-id="${esc(m.id)}">History</a>`);
   if(m.photoId) acts.push(`<a data-act="photo" data-id="${esc(m.photoId)}">Sheet photo</a>`);
   if(adm) acts.push(`<a data-act="delMatch" data-id="${esc(m.id)}">Delete</a>`);
@@ -578,18 +590,24 @@ function calcSheet(s){
   return r;
 }
 function sheetForm(m,pre){
-  const adm=isAdmin(), t=myTeam(), s=pre?.sheet||m?.sheet||emptySheet();
+  const adm=isAdmin(), t=myTeam(), view=!!pre?.view;
+  const useDraft=m?.draft&&(!m.sheet||(m.draftAt||0)>(m.enteredAt||0)||eff(m)==="disputed");
+  const local=!view&&!pre?.sheet?localDraft(m):null;
+  const s=JSON.parse(JSON.stringify(pre?.sheet||(useDraft?m.draft:null)||local||m?.sheet||emptySheet()));
   if(!s.t1){ s.t1=m?.home||(adm?st.teams[0]?.id:t); s.t2=m?.away||st.teams.find(x=>x.id!==s.t1)?.id; }
   const roster=id=>(st.teams.find(x=>x.id===id)?.players||[]);
   const fit=(id,a)=>a.map(n=>{ const k=norm(n); if(!k) return n; return roster(id).find(p=>norm(p)===k)||roster(id).find(p=>norm(p).startsWith(k)||k.startsWith(norm(p)))||n; });
   s.l1=fit(s.t1,s.l1); s.l2=fit(s.t2,s.l2);
   if(!pre?.keep&&!s.l1.some(Boolean)) s.l1=[0,1,2].map(i=>roster(s.t1)[i]||""); if(!pre?.keep&&!s.l2.some(Boolean)) s.l2=[0,1,2].map(i=>roster(s.t2)[i]||"");
-  const v=x=>esc(has(x)?x:""), lock=!!m&&!adm;
+  const v=x=>esc(has(x)?x:""), lock=(!!m&&!adm)||view;
   const gi=(k,val,serve)=>`<input class="gi${serve?" srv":""}" data-k="${k}" type="number" inputmode="numeric" min="0" max="20" value="${v(val)}" aria-label="goals">`;
   const nm=(side,i)=>`<span class="pn" data-p="${side}.${i}"></span>`;
   const pair=(side,pr)=>`<span class="pn" data-p="${side}.${pr[0]}"></span> &amp; <span class="pn" data-p="${side}.${pr[1]}"></span>`;
-  const row=(label,k,x,srv)=>`<div class="sg-row"><div class="sg-l">${srv===1?BALL:""}${label}</div>${gi(k+".g1",x.g1,srv===1)}<span class="sg-vs">–</span>${gi(k+".g2",x.g2,srv===2)}<div class="sg-r">${srv===2?BALL:""}</div></div>`;
-  open(`<form id="shF" data-id="${esc(m?.id||"")}" data-pre="${pre?.written?1:""}"><h3>${pre?.written?"Check the scanned sheet":"Score sheet"}</h3>
+  const ds=`<button type="button" class="dsave" data-act="saveDraft" aria-label="Save this game">💾</button>`;
+  const row=(label,k,x,srv)=>`<div class="sg-row"><div class="sg-l">${srv===1?BALL:""}${label}</div>${gi(k+".g1",x.g1,srv===1)}<span class="sg-vs">–</span>${gi(k+".g2",x.g2,srv===2)}<div class="sg-r">${srv===2?BALL:""}</div>${ds}</div>`;
+  open(`<form id="shF" class="${view?"view":""}" data-id="${esc(m?.id||"")}" data-pre="${pre?.written?1:""}"><h3>${view?`Check result: ${esc(tname(s.t1))} vs ${esc(tname(s.t2))}`:pre?.written?"Check the scanned sheet":"Score sheet"}</h3>
+   ${view&&!m?.sheet&&!m?.draft?`<div class="banner">${m?.hs!=null?`Only the totals were entered: ${esc(m.hs)}–${esc(m.as)} points${m.hg!=null?`, ${esc(m.hg)}–${esc(m.ag)} goals`:""}.`:"No result entered yet."}</div>`:view&&useDraft?`<div class="banner">Still being filled in. This is what's saved so far.</div>`:""}
+   ${!view?`<p style="font-size:13px;color:var(--mute);margin:0 0 6px">Tap 💾 after each game to save it so far. Nothing counts until you tap <b>Save result</b> at the bottom.</p>`:""}
    ${pre?.warn?`<div class="banner">${esc(pre.warn)}</div>`:""}
    ${m?.week?`<p style="margin:0;color:var(--mute)">Week ${esc(m.week)}${m.date?" · "+esc(fmtDate(m.date)):""}</p>`:`<label for="shw">Week (optional)</label><input id="shw" type="number" min="1" max="99" inputmode="numeric" value="${v(pre?.week)}">`}
    <div class="two" style="margin-top:8px"><div><label>Team 1</label><select id="sht1" ${lock?"disabled":""}>${teamOpts(s.t1)}</select></div><div><label>Team 2</label><select id="sht2" ${lock?"disabled":""}>${teamOpts(s.t2)}</select></div></div>
@@ -598,7 +616,7 @@ function sheetForm(m,pre){
    <p style="font-size:13px;color:var(--mute);margin:8px 0 0">Type the goals of each game; points are worked out for you. ${BALL} and the darker box = team that starts with the ball.</p>
    <div class="sg-h">Specialty: Goalie War, 5-Bar Pass or Forward Shootout <small>coin flip decides game, loser serves</small></div>
    ${specRulesHtml()?`<details class="rules"><summary>Specialty game rules</summary>${specRulesHtml()}</details>`:adm?`<p style="font-size:13px;color:var(--mute);margin:2px 0">Tip: add the specialty game rules in the League tab.</p>`:""}
-   ${s.spec.map((x,i)=>`<div class="sg-row"><div class="sg-l">${nm(1,i)} v ${nm(2,SPEC_OPP[i])} <select class="spsel" data-k="spec.${i}.type" aria-label="Specialty game">${SPEC_TYPES.map(([c,n],k)=>`<option value="${c}" ${x.type===c?"selected":""}>${k+1}. ${n}</option>`).join("")}</select></div>${gi(`spec.${i}.g1`,x.g1)}<span class="sg-vs">–</span>${gi(`spec.${i}.g2`,x.g2)}<div class="sg-r"></div></div>`).join("")}
+   ${s.spec.map((x,i)=>`<div class="sg-row"><div class="sg-l">${nm(1,i)} v ${nm(2,SPEC_OPP[i])} <select class="spsel" data-k="spec.${i}.type" aria-label="Specialty game">${SPEC_TYPES.map(([c,n],k)=>`<option value="${c}" ${x.type===c?"selected":""}>${k+1}. ${n}</option>`).join("")}</select></div>${gi(`spec.${i}.g1`,x.g1)}<span class="sg-vs">–</span>${gi(`spec.${i}.g2`,x.g2)}<div class="sg-r"></div>${ds}</div>`).join("")}
    <div class="sg-h">Roto Doubles</div>${row("Team game","rd",s.rd,SERVE.rd)}
    <div class="sg-h">Singles</div>${s.sg.map((x,i)=>row(`${nm(1,i)} v ${nm(2,i)}`,`sg.${i}`,x,SERVE.sg[i])).join("")}
    <div class="sg-h">Roto 2 Ball Rollerball <small>win by 2 up to 9, in/out goals don't count</small></div>${row("Team game","rb",s.rb,0)}
@@ -606,12 +624,16 @@ function sheetForm(m,pre){
    ${["a","b"].map(k=>`<div class="sg-sub">Set ${k.toUpperCase()}</div>${s["d"+k].map((x,i)=>row(`${pair(1,DBL[k].t1[i])} v ${pair(2,DBL[k].t2[i])}`,`d${k}.${i}`,x,SERVE["d"+k])).join("")}`).join("")}
    <div class="sg-tot" id="shTot"></div>
    ${pre?.written?`<p id="shCheck" style="font-size:14px"></p>`:""}
-   <p style="font-size:14px;color:var(--mute)">${adm?"As organizer, your result is official right away.":"The other team must confirm before it counts (or it confirms itself after 48 hours)."} Saved under <b>${esc(me.nickname)}</b>. <a class="lnk" data-act="quickEntry" data-id="${esc(m?.id||"")}">Enter totals only instead</a></p>
+   <p class="vhide" style="font-size:14px;color:var(--mute)">${adm?"As organizer, your result is official right away.":"The other team must confirm before it counts (or it confirms itself after 48 hours)."} Saved under <b>${esc(me.nickname)}</b>. <a class="lnk" data-act="quickEntry" data-id="${esc(m?.id||"")}">Enter totals only instead</a></p>
    <div class="err" id="sherr"></div><div class="row"><button class="btn pri">Save result</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
-  shState={sheet:s,written:pre?.written||null,photo:pre?.photo||null,m,pre};
+  shState={sheet:s,written:pre?.written||null,photo:pre?.photo||null,m,pre,view};
+  if(view) document.querySelectorAll("#shF input,#shF select").forEach(x=>x.disabled=true);
   sheetLive();
 }
 let shState=null;
+const dKey=m=>`ofm.draft.${st.lid}.${m?.id||"new"}`;
+const localDraft=m=>{ try{ const x=JSON.parse(localStorage.getItem(dKey(m))); return x&&x.sheet&&(!m?.enteredAt||x.at>m.enteredAt)?x.sheet:null; }catch{ return null; } };
+const keepLocal=sh=>{ try{ localStorage.setItem(dKey(shState.m),JSON.stringify({at:Date.now(),sheet:sh})); }catch{} };
 const playerOpts=(ro,cur)=>{ const names=[...ro.filter(Boolean)]; if(cur&&!names.includes(cur)) names.push(cur);
   return `<option value="">– Player –</option>`+names.map(n=>`<option value="${esc(n)}" ${n===cur?"selected":""}>${esc(n)}${ro.includes(n)?"":" (sub)"}</option>`).join(""); };
 function readSheetForm(){
@@ -620,7 +642,7 @@ function readSheetForm(){
   s.t1=$("#sht1").value; s.t2=$("#sht2").value; return s;
 }
 function sheetLive(){
-  if(!$("#shF")) return; const s=readSheetForm(), r=calcSheet(s);
+  if(!$("#shF")) return; const s=readSheetForm(), r=calcSheet(s); if(!shState.view) keepLocal(s);
   document.querySelectorAll("#shF .pn").forEach(el=>{ const [sd,i]=el.dataset.p.split("."); el.textContent=s["l"+sd][+i]||("P"+(+i+1)); });
   $("#shTot").innerHTML=`<div><b>${esc(tname(s.t1))}</b><span class="num">${r.p1}</span><small>points · ${r.g1} goals</small></div><div><b>${esc(tname(s.t2))}</b><span class="num">${r.p2}</span><small>points · ${r.g2} goals</small></div>${r.missing?`<p>${r.missing} game${r.missing>1?"s":""} still empty</p>`:""}`;
   const w=shState.written, c=$("#shCheck");
@@ -675,7 +697,7 @@ function openLeague(id){
   st.league=null; st.teams=[]; st.matches=[]; st.requests=[];
   let reqOn=false;
   st.unsubs.push(store.watchLeague(id,l=>{ if(!l){ st.view="home"; return render(); } st.league=l; render(); ensureProfiles(l.members||[]);
-    if(isAdmin()&&!reqOn){ reqOn=true; st.unsubs.push(store.watchRequests(id,r=>{ st.requests=r; render(); ensureProfiles(r.map(x=>x.uid)); })); } }));
+    if(realAdmin()&&!reqOn){ reqOn=true; st.unsubs.push(store.watchRequests(id,r=>{ st.requests=r; render(); ensureProfiles(r.map(x=>x.uid)); })); } }));
   st.unsubs.push(store.watchTeams(id,t=>{ st.teams=t; render(); }));
   st.unsubs.push(store.watchMatches(id,m=>{ st.matches=m; render(); ensureProfiles(matchUids()); }));
   if(st.pending[id]) store.clearPending(id).catch(()=>{});
@@ -714,13 +736,14 @@ document.addEventListener("submit",async e=>{
     const wk=$("#shw")?+$("#shw").value||null:null;
     const base=m?{}:{home:sh.t1,away:sh.t2,week:wk,rotation:wk?rotOfWeek(wk):null,date:(wk&&cal().find(c=>c.week===wk)?.date)||new Date().toISOString().slice(0,10)};
     const extra={}; if(shState.photo) extra.photoId=await store.savePhoto(st.lid,shState.photo);
-    await store.writeMatch(st.lid,m?.id||null,{...base,...enterPatch(hs,as,hg,ag),sheet:sh,...extra},shState.photo?"scan":"manual"); close();
+    await store.writeMatch(st.lid,m?.id||null,{...base,...enterPatch(hs,as,hg,ag),sheet:sh,draft:null,draftBy:null,draftAt:null,...extra},shState.photo?"scan":"manual"); close();
+    try{ localStorage.removeItem(dKey(m)); }catch{}
     toast(adm?"Official result saved":"Saved. Waiting for the other team to confirm."); },$("#sherr"));
   if(f.id==="specF") return busy(b,async()=>{ const R={}; document.querySelectorAll("#specF .rta").forEach(x=>{ R[x.dataset.c]=x.value.trim(); }); await store.updateLeague(st.lid,{specRules:R}); toast("Rules saved"); });
   if(f.id==="rnF") return busy(b,async()=>{ await store.setAppName($("#an").value.trim()); close(); toast("App renamed"); },$("#rerr"));
 });
 
-document.addEventListener("input",e=>{ if(e.target.closest("#shF")) sheetLive(); });
+document.addEventListener("input",e=>{ if(e.target.closest("#shF")){ e.target.closest(".sg-row")?.querySelector(".dsave.ok")?.classList.remove("ok"); sheetLive(); } });
 document.addEventListener("change",async e=>{
   if(e.target.id==="sht1"||e.target.id==="sht2"){ const x=readSheetForm(); const ro=id=>(st.teams.find(t=>t.id===id)?.players||[]); if(e.target.id==="sht1") x.l1=[0,1,2].map(i=>ro(x.t1)[i]||""); else x.l2=[0,1,2].map(i=>ro(x.t2)[i]||""); sheetForm(shState.m,{...(shState.pre||{}),sheet:x,keep:1}); return; }
   if(e.target.id==="sf"&&e.target.files[0]) await busy(null,async()=>{ const f=e.target.files[0]; scan.read=await shrink(f,1600,.8); scan.photo=await shrink(f,1000,.6);
@@ -748,6 +771,11 @@ document.addEventListener("click",async e=>{
   if(act==="prot"){ st.prot=id; render(); }
   if(act==="swapSides"){ const x=readSheetForm(); [x.t1,x.t2]=[x.t2,x.t1]; [x.l1,x.l2]=[x.l2,x.l1]; sheetForm(shState.m,{...(shState.pre||{}),sheet:x,keep:1}); }
   if(act==="hist") showHist(id);
+  if(act==="check"){ const m=st.matches.find(x=>x.id===id); if(m) sheetForm(m,{view:1}); }
+  if(act==="orgMode"){ orgMode=!orgMode; try{ localStorage.setItem("ofm.org",orgMode?"1":"0"); }catch{} render(); toast(orgMode?"Organizer mode ON":"Organizer mode OFF: you act as a player"); }
+  if(act==="saveDraft"){ const sh=readSheetForm(); keepLocal(sh); const m=shState.m; const mark=()=>{ el.classList.add("ok"); el.textContent="✓"; setTimeout(()=>{ if(el.isConnected){ el.textContent="💾"; } },1500); };
+    if(m?.id&&canEnter(m)) busy(null,async()=>{ await store.saveDraft(st.lid,m.id,sh); mark(); toast("Game saved. Tap Save result at the end to send it."); });
+    else { mark(); toast("Saved on this phone. Tap Save result at the end to send it."); } }
   if(act==="subName"){ const sel=$("#"+id); const n=(prompt("Player name (for a sub or a fix):",sel.value)||"").trim().slice(0,30); if(n){ if(![...sel.options].some(o=>o.value===n)) sel.add(new Option(n+" (sub)",n)); sel.value=n; sheetLive(); } }
   if(act==="confirm") busy(el,async()=>{ await store.writeMatch(st.lid,id,{status:"official",confirmedBy:me.uid,confirmedAt:NOW},"confirm"); toast("Confirmed. It's official."); });
   if(act==="dispute") open(`<form id="dspF" data-id="${esc(id)}"><h3>Dispute this score</h3><p style="font-size:14px;margin-top:0">The organizer gets it and decides. Your team can also enter the correct score.</p><label for="dn">What's wrong?</label><input id="dn" maxlength="200" placeholder="e.g. It was 7–5 for us"><div class="err" id="derr"></div><div class="row" style="margin-top:12px"><button class="btn dng">Send dispute</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
