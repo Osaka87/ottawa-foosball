@@ -193,19 +193,20 @@ async function firebaseStore(cfg){
   const [{initializeApp},A,F]=await Promise.all([import(base+"firebase-app.js"),import(base+"firebase-auth.js"),import(base+"firebase-firestore.js")]);
   const app=initializeApp(cfg), auth=A.getAuth(app), db=F.getFirestore(app);
   const {doc,collection,getDoc,setDoc,updateDoc,deleteDoc,onSnapshot,query,where,orderBy,getDocs,writeBatch,arrayUnion,arrayRemove,serverTimestamp,deleteField,Timestamp}=F;
-  let cur=null;
+  let cur=null, authCb=null;
   const plain=o=>{ const r={}; for(const k in o){ const v=o[k]; r[k]=v instanceof Timestamp?v.toMillis():v; } return r; };
   const list=s=>s.docs.map(d=>({...plain(d.data()),id:d.id}));
   const fill=o=>{ const r={}; for(const k in o) r[k]=o[k]===NOW?serverTimestamp():o[k]; return r; };
   const api={
     mode:"live", app,
-    onAuth(cb){ return A.onAuthStateChanged(auth,async u=>{ if(!u){cur=null;return cb(null);} const p=await getDoc(doc(db,"users",u.uid)); cur={uid:u.uid,email:u.email,emailVerified:u.emailVerified,nickname:p.data()?.nickname||u.displayName||"Player"}; cb(cur); }); },
+    onAuth(cb){ authCb=cb; return A.onAuthStateChanged(auth,async u=>{ if(!u){cur=null;return cb(null);} const p=await getDoc(doc(db,"users",u.uid)); cur={uid:u.uid,email:u.email,emailVerified:u.emailVerified,nickname:p.data()?.nickname||u.displayName||"Player"}; cb(cur); }); },
     async register(email,pw,nick){
-      const key=nick.toLowerCase(); if((await getDoc(doc(db,"nicknames",key))).exists()) throw Error("That nickname is taken.");
+      const key=nick.toLowerCase();
       const c=await A.createUserWithEmailAndPassword(auth,email,pw);
-      try{ const b=writeBatch(db); b.set(doc(db,"nicknames",key),{uid:c.user.uid}); b.set(doc(db,"users",c.user.uid),{nickname:nick}); await b.commit(); }
-      catch(e){ await c.user.delete(); throw Error("That nickname is taken."); }
-      await A.updateProfile(c.user,{displayName:nick}); cur={uid:c.user.uid,email,emailVerified:false,nickname:nick};
+      try{ if((await getDoc(doc(db,"nicknames",key))).exists()) throw Error("taken");
+        const b=writeBatch(db); b.set(doc(db,"nicknames",key),{uid:c.user.uid}); b.set(doc(db,"users",c.user.uid),{nickname:nick}); await b.commit(); }
+      catch(e){ try{ await c.user.delete(); }catch{} throw Error(e.message==="taken"?"That nickname is taken. Pick another one.":"Couldn't finish registering ("+(e.code||e.message)+"). Try again."); }
+      await A.updateProfile(c.user,{displayName:nick}); cur={uid:c.user.uid,email,emailVerified:false,nickname:nick}; authCb?.(cur);
       try{ await A.sendEmailVerification(c.user); }catch{}
     },
     async login(email,pw){ await A.signInWithEmailAndPassword(auth,email,pw); },
@@ -631,7 +632,7 @@ function openLeague(id){
 
 /* ---------- events ---------- */
 const busy=async(btn,fn,errEl)=>{ if(btn) btn.disabled=true; if(errEl) errEl.textContent=""; try{ await fn(); }catch(e){ console.error(e); const msg=friendly(e); errEl?errEl.textContent=msg:toast(msg); } finally{ if(btn&&btn.isConnected) btn.disabled=false; } };
-const friendly=e=>{ const c=e?.code||""; if(c.includes("invalid-credential")||c.includes("wrong-password")||c.includes("user-not-found")) return "Wrong email or password."; if(c.includes("email-already")) return "That email is already registered."; if(c.includes("weak-password")) return "Password needs at least 6 characters."; if(c.includes("too-many")) return "Too many tries. Wait a minute and try again."; if(c.includes("permission")) return "Not allowed: only the two teams playing (or the organizer) can change this, and confirmed results are locked."; return e?.message||"Something went wrong."; };
+const friendly=e=>{ const c=e?.code||""; if(c.includes("invalid-credential")||c.includes("wrong-password")||c.includes("user-not-found")) return "Wrong email or password."; if(c.includes("email-already")) return "That email is already registered."; if(c.includes("weak-password")) return "Password needs at least 6 characters."; if(c.includes("too-many")) return "Too many tries. Wait a minute and try again."; if(c.includes("operation-not-allowed")) return "Email/password sign-in isn't turned on in Firebase yet."; if(c.includes("invalid-email")) return "That email address doesn't look right."; if(c.includes("permission")&&!me) return "Couldn't save your account. Try again in a minute."; if(c.includes("permission")) return "Not allowed: only the two teams playing (or the organizer) can change this, and confirmed results are locked."; return e?.message||"Something went wrong."; };
 
 document.addEventListener("submit",async e=>{
   e.preventDefault(); const f=e.target, b=f.querySelector("button:not([type=button])");
