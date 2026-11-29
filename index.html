@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ottawa Foosball Master</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: league-night scoreboard, quick and loud, for phones at the bar
+   IDEA: the black-and-gold Ottawa Foos shield turned into a live results board
+   PICTURE: the standings table itself, big numbers, gold leader row
+   COLOUR and TYPE: black, Ottawa Foos gold, OFA pink only for "live"; Oswald + Barlow
+   LAYOUT: one column on phones, header with both logos, tabs, sheet-style tables */
+:root{color-scheme:light dark;
+ --bg:light-dark(#f4f3ef,#0d0d0c);--card:light-dark(#fff,#191917);--ink:light-dark(#111,#f2f0ea);--mute:light-dark(#5f5d57,#a9a59b);
+ --line:light-dark(#dedbd2,#2c2b27);--gold:#f2b51c;--goldInk:light-dark(#8a6200,#f2b51c);--pink:#e58fc8;--bad:light-dark(#b3261e,#ff8a80);--ok:light-dark(#1d7a3c,#7fd69a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num,.tab,.btn{font-family:Oswald,Impact,sans-serif}
+h2{font-size:26px;line-height:1.1;margin:0 0 12px}h3{font-size:18px;margin:0 0 8px}
+header{background:#0d0d0c;color:#f2f0ea;border-bottom:4px solid var(--gold)}
+.hd{max-width:1000px;margin:auto;display:flex;align-items:center;gap:12px;padding:10px max(4vw,12px)}
+.logos{display:flex;gap:8px;flex:none}.logos img{height:48px;background:#fff;border-radius:8px;padding:3px}
+.ttl{flex:1}.ttl h1{font-size:clamp(20px,4.6vw,30px);line-height:1.05;margin:0;color:var(--gold);text-transform:uppercase;letter-spacing:.5px}
+.ttl small{color:#bdb9ae;font-size:13px}
+.who{font-size:13px;text-align:right;color:#bdb9ae}.who b{color:#fff;display:block;font-size:15px}
+main{max-width:1000px;margin:auto;padding:16px max(4vw,12px) 80px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.banner{background:var(--pink);color:#2a0a1f;border-radius:10px;padding:8px 12px;font-size:14px;margin-bottom:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grow{flex:1}
+label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}
+input,select{font:16px Barlow,sans-serif;width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+input:focus-visible,select:focus-visible,.btn:focus-visible,.tab:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 16px;border-radius:10px;border:2px solid var(--ink);background:transparent;color:var(--ink);font-size:16px;letter-spacing:.4px;cursor:pointer;text-transform:uppercase}
+.btn.pri{background:var(--gold);border-color:var(--gold);color:#111}.btn.sm{min-height:36px;padding:4px 10px;font-size:14px}
+.btn.dng{border-color:var(--bad);color:var(--bad)}.btn[disabled]{opacity:.5;cursor:default}
+.tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:2px solid var(--line);margin:6px 0 16px}
+.tab{flex:none;background:none;border:0;border-bottom:4px solid transparent;margin-bottom:-2px;padding:10px 14px;font-size:17px;color:var(--mute);cursor:pointer;text-transform:uppercase}
+.tab[aria-selected=true]{color:var(--ink);border-color:var(--gold)}
+table{width:100%;border-collapse:collapse}th,td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-size:12px;color:var(--mute);font-weight:600}th:nth-child(2),td:nth-child(2){text-align:left;white-space:normal;width:40%}
+td.num{font-size:18px}tr.lead td{background:color-mix(in srgb,var(--gold) 18%,transparent)}
+.pts{font-weight:700;color:var(--goldInk)}
+.scroll{overflow-x:auto}
+.match{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.match .t{font-weight:600;font-size:16px}.match .t.r{text-align:right}
+.score{font:700 26px Oswald,sans-serif;min-width:84px;text-align:center;background:#0d0d0c;color:var(--gold);border-radius:8px;padding:2px 8px}
+.score.pend{color:#777;font-size:18px}
+.meta{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px;color:var(--mute)}
+.meta a{color:var(--goldInk);cursor:pointer;text-decoration:underline}
+.chip{display:inline-block;font-size:12px;border-radius:99px;padding:1px 8px;border:1px solid var(--line)}
+.chip.final{background:var(--ink);color:var(--bg);border-color:var(--ink)}.chip.live{background:var(--pink);color:#2a0a1f;border-color:var(--pink)}
+.wk{font:600 15px Oswald,sans-serif;color:var(--goldInk);margin:18px 0 0;text-transform:uppercase}
+.code{font:700 34px Oswald,monospace;letter-spacing:6px;color:var(--goldInk)}
+.lg{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.lg b{font-size:18px}.err{color:var(--bad);font-size:14px;min-height:20px;margin-top:6px}.okm{color:var(--ok);font-size:14px}
+dialog{border:0;border-radius:16px;padding:0;width:min(560px,94vw);background:var(--card);color:var(--ink);max-height:90vh}
+dialog::backdrop{background:rgba(0,0,0,.6)}.dlg{padding:18px;overflow-y:auto;max-height:90vh}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.srow{border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px}
+.srow input{text-align:center;padding:6px}
+.hist{font-size:14px;border-left:3px solid var(--gold);padding:4px 10px;margin:8px 0}
+.photo{max-width:100%;border-radius:10px;margin-top:8px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:15px;z-index:9;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+.pills{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px}.pill{flex:none;min-height:38px;padding:4px 14px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:500 15px Barlow,sans-serif;cursor:pointer}
+.pill[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.night{font-size:14px;color:var(--mute);padding:8px 0;border-bottom:1px dashed var(--line)}.night.past{opacity:.6}.wk.now::after{content:" · tonight";color:var(--pink)}
+.sn{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto minmax(0,1fr) minmax(0,1fr) 36px;gap:6px;align-items:center;margin-top:6px}.sn span{font-size:12px;color:var(--mute)}
+.empty{color:var(--mute);text-align:center;padding:24px 8px}
+@media(max-width:600px){.who{display:none}.logos img{height:40px}.score{min-width:70px;font-size:22px}th.hm,td.hm{display:none}}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+</style>
+</head>
+<body>
+<header><div class="hd">
+ <div class="logos"><img src="data:image/webp;base64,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" alt="Ottawa Foos"><img src="data:image/webp;base64,UklGRlYNAABXRUJQVlA4IEoNAACwOQCdASq1AGAAPpVGnEulo6KipPRqwLASiWkAgoksO66dsv9e+0XyJ/P/3/8pN2m/r/RT+R/ZX8j/av279d/8x4i/DTyM+AL8e/mv+j3xcAX6R/UP9P4KX976C/Wj/X+4B/Jv55/pvzh/vHs4+Gj4Z/pvtJ+wL+Wf13/i/dJ9MP9N/8P8j/nvUH+hf4z/wf5b/M/Ib/Nv7B/0eyr6UavP4C+1bQ2T7kjegKgEClFOQ/1+aNF1oM/YxSHdA/+aAFILKfTrFNt1pCV8ZrPjMdkweBA/B+HSKD5Ji87UoqWF292vR98CAGu0Z78iyQp7yAxh7Kn863lXvoigqWWlICGhnl7MD3LKlDXicnIwpIXJoFMnqHb1DaoenA+CQju8VET5sJKueoaWCctdAqvxaw6r99MCwHCVAuJBq+g7R+9NMHraDho3qgzecrrkfwfWGaCfu0dcTaIS7pXm3n8BqYRovRjvmjBzzqSMoh5lFuraf9uuIFJA4XE96t4tgj0MxbbAcq+aod3lobt4gNx0YqfpJzHJKlM8tDvuiXZN9li1gdhrytOzWcYui7vXOntlnE/R36dme+HI1xyE3KFO3UrnhyQGDYjzzmJT0TQGoWgIiP7tDRN6XAD+95gTczD9bM4aLJFA9H8W/d9UcPJ43uLNDc+NGtK3d7B6HWgBuB0wBsByVQ7Smfd2FHcNsyOyaTl2g/P5UYuODCly3/kAoOBMMD/D75iT5/JVAiTgiSiNfh3VHxl+KjQ8f05/i9XHnVHvy34Gt0zYtLkuawYIAM0eXS7RZim0j5z6Cp4WqA8ZQMK8y9fnfj2peQgCtaG8ckZneUqrAjXqm8KewG3kTsKGAka3vqxXdJsJ8CNMjpi1xPBTLhWfdB4CV0Ieyvqt55b/Lu807pqBFR+n5DChFAB9W32k48T7r748lmVG7FUGqcKsfmn1Bgdb/yfG5WCfFyIvIWtYwPv8lqzJSqaBEFuBI8nFdiqBNDgcDYuarftfg/bNWwdoYWnRLSF1QKWsKuyWb0Yr7tIM5dnabwX68iT2o4deUwEqBctnvOYG+15P/h4/P0AV119dQzj5LmXKBl/036hhFos9nzGtuH/qsMbbS2zgkVg+LJrdQsDJofO65PCzRwNe2ULRoMSIPjrsIoFriGFCsXBBsdk1XHXCzo0hxnZyGc8FmSUbwzHKq9VZYYLHJ/qc4eEUJoZWMcyUq06KDkQz2XkXlGng5gpCp2H9+JI7e/QJnpP6rgCtUsOUVpFr2sJLG1+gARZWOiujrvoDZ0FBV2lhNTG+AM5Gh7vbN1jPo+oXUsI0w6rvAP8h+WyHm6885MZkc+XQvaOoG2PmYf6z7SgcVf5HgAhakMc+vSKKm7lGcT212TwDh69w3/12Smgsk1ZJWDkWf3tr4yciw4ArDxZdsqS9vv2W6CdGHFIWJFYNuSrOxtNcF2HiTiph0/k8dxxnXPoGX1AluAObZe5uvjQP/w/xcRCLH+r318fzZXj3KZRrtq8qjy/peYVUPffeEHrr6Ex8vy1yrvfvn8HyhaWmiHDupDQq0xDUjV1ZwGYHAOYFco+o5BLMtbahmhulufGTmrSV6GmKdGZ8LXYRKo4rNHIFtweFPxJ+n0KPRIJwiISV2wyJ+btfzDV9aRU6FACMdiUMdftTRYiE5LRugtGH0M/iniWmVH/Sp1iCQxuLWunSxgd+7P7xDL6cm/tNaqTVAD0M9Vorfi+0OjInoNBMwjIwi5XrU6vgNgINv2Ue1VoyqEu0ultp7pclqE3/Nmxn+EHvIGcC/fH0jSQrCT4VvvMkNKn3+G4qCz+rFvZejYKd3BPzkMY6hFc1sezwp3pg/vi/15f6UKM5aqZw7J3uMAuYFZUek9gBvZJiHfG8ugOGa1fSZhjAYGpYO6qvFo8L7rF/7chl/KTeEGHmJvDfH3ENoL4vHEwShf/LA6q8V31GD1L7+m3FLnSpQd/+f6AT41CpteoH1+IpV9C83EA4Sl9BHvEN4IEJ50X0K9ziTjJ30rey9zogh1VoH7/u1Dwwydj9ibeQAqQbAZJlCGK5xrWNLZxQRJSvi9If5VZhWfQrll4Q5sWypuMeh+5d7I52uIGLo0PVvUqmSOcagzINAJOuaocN5LWXHIwMQ/ND3QvR2xwYjJp4of/kjzT9CasBOkP2PJyNGD+nbbt0jc7PlqTkbhfmrk84kYlQS6316Kd7sKtWcg8eNu2wPcYpnDE2H2S5avdkumoSje8qdS7TR77GRkU3ebOGPa+PMhh86SkK+A5t5Wo95scHuNZjlYOAKeW61MTlYKiQOlFR4j1ELjGoGwCuoziKwnzfgZRoJRrToaBA2UtdidIqtNhV6lbCFRH5W/czKXaDzU1BpXzWDynx+9LALfs9fphL6JlDRTa8ok0C5JTELs/i2jbzHY2oyfSkkbwF806g1eAVHqJrtuWtzGsO4zRoh2OHqJGUAgvWB0u8PgYXw8KeNvhAjDgNQHb2VF1lm8RlA8GTM/WzMWFm2yM9IObkFoIy+yvbB5ao+HO7gArTx2Pf9jHnZD2iYugUrGy1ycIxIJGs3v6cBXUff0Ai8lKTyPhBvyahA5AQp6kXwz3ejO+EsfGVCKO5GZPWxLvH7V6aTGnZPe8Fla7O4LPNe73V0yLYV9Y0WV5bRoOVJ/kyp9ou4bbvA5jW6UbKwwA4m1RXY/S3JOTE9UTiYyTLeoNQboBtoCA78aMhMsuemj4EzTO0ehsUEa9HXQA7uKtVMEozGUrgawAtORLehLu+iTYhf/4HXQd9+jgkcUkORYLUO8ENAc2y5unANWI88ijW/RZEDBKetrAnPrdaUbC4krE4r461usdC2HwPwTWfNonWYWOt2Nay+Rn7un8Lz8CRz1u4RBXvrW9M5Fq/z5SowZx80aDzatpZ9GMg3UYP/6a/aQTSHZ1edL51hTXdzHSHhuLhjyB2B3eMVa0Vyf/mjRmELOnjMYvqNL5EpnsjoiDSc0CHG5g/7C8JUrUH5/zh8dWnqr1XHOjiEKMko96cgq25jn4aV4flbcxd0HlnYZN5ECQ4cVQsoEZsyTCeCJROwnY4wCBWHVUew3WWf4Vv5MIb7O5FpM5P+ksyTxnsc+oTUFx6zMz3cEUN+unJ3Z8bfeSAIgsAsD2p46eNC4T1icaueN4xbD7CcySBHK65vyETXvAP7cl8pIPglu+a+qs41ILGUK9FZrxYHMGwMpjO/0pZdj8kBdrYbsMvtRSXgz/33b/maOAAsu0vkPeKQ6PPDJCLSVK2Fn/xZGt9+5rdRD5lxo0S7/Iii1QoVs6UNhx8F5nxsv4CvT+GAOm4j0tYRjxij6UTkr7r1SH5fo/OWNhcDhGIsxZgyuifhkl2fxmZ7Hdc6VJ8GbhpjDbSEeC9cBzqMAfL4Q1KxUAOLyMfrr33RgYwel6rZf9CqlW4SXUfv8hruXxC+oRbamVM60dmUyguYFtkXhe0veLMFsVsUfd6qPNKEZ08SZUkTAW6WQAj0xuBalLWodILpdx4CA9Uui/gRRYDsQzAmMvEv3hPMNDj9yA+K66tQ0zqBcVda5tKDDHFk4+chYRi3TNLgQMZ7UwfiGhqvgK78rUmLIzd+DfcyZolUxSh3bn8C2tylvsR9zxjRIK4z6NJijtO6bR6pE5GlVpwh6e9XRTzPI/0rsb5Z0peQ/GQNH+cCagv6fKZwVFGIMnWQw6bH5VuU7yyjziMz7Cdz0slHlGkEMDwS6MmUQiHggUbN/4HSVR93yKvwxN15DTYkzMFwRWfrno+CEsFoPdnKivO7I73J7ogtJngNJiAtaV3cLguMYj6kT2U1k6s8FyFrVuhbytoEbbkH2dEvCwIUhZBzZw1UpA6DNpy7+mufFPwD8kyADBWoOwjzY4jSlpuP/RGeH3ohi/3GIVRCGMXfazs6u7RegShcBvIFNYg0AT2jymGRjUpdlXwBGNGy6iMLroAZpg2zOa11NCM2HkbR+v8bCRtiuRnCLwUGkuwGapfXZnhNM4Bx9kg4YHF0/Y4BG09Ov3JfzjGKRbuG+QeHBAE1ucGM4FStHuXjV+sApMEtosYAvLuvjlyyb9HIUDpSvdFUbiCjuwNIUpmg9Yv+QlfsdH0pIS3uMaoqfWoc/BCh17FOxtu9qf7F2burTUH5eNqhUdLrh0s9IhqjSrpRBD97aVPI+uwWgjkQt2TnmFkn1zYxFmQR7LAjtgvxEs81oev9Tre3nJUoXb2acUpNeHsF0GIz/U9OwX6HUqVKWUZTRXVJ8jmigCH+VeLdK/Q8Qcnn7TUwoJRU9yThqMTPwkQ+Mq6mKpF9F8nKEyqX/xaZrNcDGUV3HC8gORtOjTh2hIuxNVHwC7VRtPqd5qjF7bjOSz6jPnLXKPAQVebtTFgAn9TVibafb9lGfHy74JTi73QvCZeMd0mP4qVKJUwau4vgTK6+ZidVu4VvV6BdQKnjzM0l8REGSSOED97+rZ20SSOlDWPP3DspJmmalLByZfR1/oKcBwFcaICzQcGn4+NgWpomP+1bH/mqloOFpkiFnM7XAA=" alt="Ottawa Foosball Association"></div>
+ <div class="ttl"><h1 id="appName">Ottawa Foosball Master</h1><small id="sub">League results, live</small></div>
+ <div class="who" id="who"></div>
+</div></header>
+<main id="app"><div class="empty">Loading…</div></main>
+<dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script type="module">
+{
+/* ================= SETTINGS (edit here) ================= */
+const CONFIG = {
+  appName: "Ottawa Foosball Master",
+  // Paste your Firebase web config here to switch from TEST MODE to the live shared app:
+  firebase: { apiKey:"AIzaSyD0aBzrmX4jWfklO651867VHtvkZYmNc0w", authDomain:"ottawa-foosball.firebaseapp.com", projectId:"ottawa-foosball", storageBucket:"ottawa-foosball.firebasestorage.app", messagingSenderId:"338791876212", appId:"1:338791876212:web:5d711e1c69e516dca8f321" },
+  firebaseVersion: "12.0.0",
+  aiModel: "gemini-2.5-flash",
+  demoLeague: "Winter League 26/27"
+};
+/* ======================================================== */
+
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const rid = (n=20) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => "abcdefghijkmnpqrstuvwxyz23456789"[b%32]).join("");
+const mkCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b%32]).join("");
+const toast = m => { const t=$("#toast"); t.textContent=m; t.classList.add("on"); clearTimeout(toast.h); toast.h=setTimeout(()=>t.classList.remove("on"),2600); };
+const fmtTime = ms => { if(!ms) return ""; const d=new Date(ms); return d.toLocaleDateString("en-CA",{month:"short",day:"numeric"})+" "+d.toLocaleTimeString("en-CA",{hour:"numeric",minute:"2-digit"}); };
+const fmtDate = s => s ? new Date(s+"T12:00").toLocaleDateString("en-CA",{weekday:"short",month:"short",day:"numeric"}) : "";
+const nextWed = () => { const d=new Date(); d.setDate(d.getDate()+((3-d.getDay()+7)%7||7)); return d.toISOString().slice(0,10); };
+
+/* ---------- TEST MODE store (this device only) ---------- */
+function demoStore(){
+  const KEY="ofm.demo.v1", subs=new Set();
+  let ch; try{ ch=new BroadcastChannel("ofm"); ch.onmessage=()=>fire(); }catch{}
+  const load=()=>{ try{ return JSON.parse(localStorage.getItem(KEY))||null; }catch{ return null; } };
+  let S=load()||{users:{},session:null,leagues:{},codes:{},photos:{},appName:null};
+  const save=()=>{ try{ localStorage.setItem(KEY,JSON.stringify(S)); }catch(e){ toast("Phone storage full: photo not kept"); } try{ch?.postMessage(1)}catch{} fire(); };
+  const fire=()=>{ S=load()||S; subs.forEach(f=>f()); };
+  const sub=f=>{ subs.add(f); setTimeout(f); return ()=>subs.delete(f); };
+  const me=()=>S.session&&S.users[S.session]?{uid:S.session,...S.users[S.session]}:null;
+  const L=id=>S.leagues[id];
+  const nickTaken=(n,uid)=>Object.entries(S.users).some(([k,u])=>k!==uid&&u.nickname.toLowerCase()===n.toLowerCase());
+  const api={
+    mode:"test",
+    onAuth(cb){ return sub(()=>cb(me())); },
+    async register(email,pw,nick){
+      if(Object.values(S.users).some(u=>u.email===email)) throw Error("That email is already registered.");
+      if(nickTaken(nick)) throw Error("That nickname is taken.");
+      const uid=rid(); S.users[uid]={email,pw,nickname:nick}; S.session=uid;
+      if(!Object.keys(S.leagues).length) seed(uid);
+      save();
+    },
+    async login(email,pw){ const e=Object.entries(S.users).find(([k,u])=>u.email===email&&u.pw===pw); if(!e) throw Error("Wrong email or password."); S.session=e[0]; save(); },
+    async logout(){ S.session=null; save(); },
+    async resetPassword(){ throw Error("Password reset works in the live version (sends an email)."); },
+    async testUsers(){ return Object.entries(S.users).map(([uid,u])=>({uid,nickname:u.nickname,email:u.email})); },
+    async switchTo(uid){ S.session=uid; save(); },
+    watchAppName(cb){ return sub(()=>cb(S.appName)); },
+    async setAppName(n){ S.appName=n; save(); },
+    watchMyLeagues(cb){ return sub(()=>{ const u=me(); cb(u?Object.values(S.leagues).filter(l=>l.members.includes(u.uid)).map(strip):[]); }); },
+    async createLeague(name){ const u=me(); const id=rid(); const code=mkCode();
+      S.leagues[id]={id,name,code,ownerUid:u.uid,admins:[u.uid],members:[u.uid],ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now(),teams:{},matches:{},history:{}}; S.codes[code]=id; save(); return id; },
+    async joinLeague(code){ const id=S.codes[code.toUpperCase().trim()]; if(!id) throw Error("No league with that code."); const l=L(id); if(!l.members.includes(me().uid)) l.members.push(me().uid); save(); return id; },
+    watchLeague(id,cb){ return sub(()=>cb(L(id)?strip(L(id)):null)); },
+    watchTeams(id,cb){ return sub(()=>cb(L(id)?Object.values(L(id).teams):[])); },
+    watchMatches(id,cb){ return sub(()=>cb(L(id)?Object.values(L(id).matches):[])); },
+    async profiles(uids){ const o={}; uids.forEach(u=>o[u]={nickname:S.users[u]?.nickname||"Someone"}); return o; },
+    async updateLeague(id,p){ const l=L(id); if(p.code){ delete S.codes[l.code]; S.codes[p.code]=id; } Object.assign(l,p); save(); },
+    async saveTeam(id,t){ const tid=t.id||rid(); L(id).teams[tid]={...t,id:tid}; save(); },
+    async deleteTeam(id,tid){ delete L(id).teams[tid]; save(); },
+    async createMatches(id,list){ list.forEach(m=>{ const mid=rid(); L(id).matches[mid]={...m,id:mid,status:"scheduled"}; }); save(); },
+    async deleteMatch(id,mid){ delete L(id).matches[mid]; save(); },
+    async saveResult(id,m,source){ const u=me(), l=L(id); const mid=m.id||rid(); const before=l.matches[mid]||null;
+      const after={...(before||{}),...m,id:mid,updatedBy:u.uid,updatedByName:u.nickname,updatedAt:Date.now()}; l.matches[mid]=after;
+      (l.history[mid]=l.history[mid]||[]).push({by:u.uid,byName:u.nickname,at:Date.now(),source,before:before?pick(before):null,after:pick(after)}); save(); return mid; },
+    async history(id,mid){ return [...(L(id).history[mid]||[])].reverse(); },
+    async savePhoto(id,dataUrl){ const pid=rid(); S.photos[pid]={data:dataUrl,by:me().uid,byName:me().nickname,at:Date.now()}; save(); return pid; },
+    async getPhoto(id,pid){ return S.photos[pid]||null; },
+    async importSetup(id,imp){ doImport(L(id),imp); save(); },
+  };
+  function doImport(l,imp){ const map={};
+    imp.teams.forEach(t=>{ const tid=rid(); map[t.key]=tid; const {key,...r}=t; l.teams[tid]={...r,id:tid}; });
+    imp.matches.forEach(m=>{ const mid=rid(); l.matches[mid]={week:m.week,date:m.date,rotation:m.rotation,home:map[m.homeKey],away:map[m.awayKey],id:mid,status:"scheduled"}; });
+    l.calendar=imp.calendar; }
+  const strip=l=>{ const {teams,matches,history,...r}=l; return r; };
+  function seed(uid){
+    const id=rid(), code=mkCode();
+    S.leagues[id]={id,name:CONFIG.demoLeague,code,ownerUid:uid,admins:[uid],members:[uid],ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now(),teams:{},matches:{},history:{},calendar:[]};
+    S.codes[code]=id; doImport(S.leagues[id],winterImport());
+  }
+  return api;
+}
+const pick=m=>({home:m.home,away:m.away,hs:m.hs??null,as:m.as??null,hg:m.hg??null,ag:m.ag??null,status:m.status});
+
+/* ---------- LIVE store (Firebase) ---------- */
+async function firebaseStore(cfg){
+  const V=CONFIG.firebaseVersion, base=`https://www.gstatic.com/firebasejs/${V}/`;
+  const [{initializeApp},A,F]=await Promise.all([import(base+"firebase-app.js"),import(base+"firebase-auth.js"),import(base+"firebase-firestore.js")]);
+  const app=initializeApp(cfg), auth=A.getAuth(app), db=F.getFirestore(app);
+  const {doc,collection,getDoc,setDoc,updateDoc,deleteDoc,onSnapshot,query,where,orderBy,getDocs,writeBatch,arrayUnion,arrayRemove,serverTimestamp}=F;
+  let cur=null;
+  const ms=v=>v?.toMillis?v.toMillis():v;
+  const list=s=>s.docs.map(d=>({...d.data(),id:d.id,updatedAt:ms(d.data().updatedAt)}));
+  const api={
+    mode:"live", app,
+    onAuth(cb){ return A.onAuthStateChanged(auth,async u=>{ if(!u){cur=null;return cb(null);} const p=await getDoc(doc(db,"users",u.uid)); cur={uid:u.uid,email:u.email,nickname:p.data()?.nickname||u.displayName||"Player"}; cb(cur); }); },
+    async register(email,pw,nick){
+      const key=nick.toLowerCase(); if((await getDoc(doc(db,"nicknames",key))).exists()) throw Error("That nickname is taken.");
+      const c=await A.createUserWithEmailAndPassword(auth,email,pw);
+      try{ const b=writeBatch(db); b.set(doc(db,"nicknames",key),{uid:c.user.uid}); b.set(doc(db,"users",c.user.uid),{nickname:nick}); await b.commit(); }
+      catch(e){ await c.user.delete(); throw Error("That nickname is taken."); }
+      await A.updateProfile(c.user,{displayName:nick}); cur={uid:c.user.uid,email,nickname:nick};
+    },
+    async login(email,pw){ await A.signInWithEmailAndPassword(auth,email,pw); },
+    async logout(){ await A.signOut(auth); },
+    async resetPassword(email){ await A.sendPasswordResetEmail(auth,email); },
+    watchAppName(cb){ return onSnapshot(doc(db,"config","app"),s=>cb(s.data()?.name||null),()=>cb(null)); },
+    async setAppName(n){ await setDoc(doc(db,"config","app"),{name:n,ownerUid:cur.uid},{merge:true}); },
+    watchMyLeagues(cb){ return onSnapshot(query(collection(db,"leagues"),where("members","array-contains",cur.uid)),s=>cb(list(s)),e=>{console.error(e);cb([]);}); },
+    async createLeague(name){ const ref=doc(collection(db,"leagues")); const code=mkCode(); const b=writeBatch(db);
+      b.set(ref,{name,code,ownerUid:cur.uid,admins:[cur.uid],members:[cur.uid],ptsWin:2,ptsDraw:1,ptsLoss:0,createdAt:Date.now()});
+      b.set(doc(db,"codes",code),{leagueId:ref.id,ownerUid:cur.uid}); await b.commit(); return ref.id; },
+    async joinLeague(code){ const c=await getDoc(doc(db,"codes",code.toUpperCase().trim())); if(!c.exists()) throw Error("No league with that code.");
+      const id=c.data().leagueId; await updateDoc(doc(db,"leagues",id),{members:arrayUnion(cur.uid),joinCode:code.toUpperCase().trim()}); return id; },
+    watchLeague(id,cb){ return onSnapshot(doc(db,"leagues",id),s=>cb(s.exists()?{...s.data(),id}:null),()=>cb(null)); },
+    watchTeams(id,cb){ return onSnapshot(collection(db,"leagues",id,"teams"),s=>cb(list(s)),()=>cb([])); },
+    watchMatches(id,cb){ return onSnapshot(collection(db,"leagues",id,"matches"),s=>cb(list(s)),()=>cb([])); },
+    async profiles(uids){ const o={}; await Promise.all(uids.map(async u=>{ const s=await getDoc(doc(db,"users",u)); o[u]={nickname:s.data()?.nickname||"Someone"}; })); return o; },
+    async updateLeague(id,p){ if(p.code){ const old=(await getDoc(doc(db,"leagues",id))).data().code; const b=writeBatch(db); b.update(doc(db,"leagues",id),p); b.set(doc(db,"codes",p.code),{leagueId:id,ownerUid:cur.uid}); b.delete(doc(db,"codes",old)); return b.commit(); }
+      if(p.removeMember){ return updateDoc(doc(db,"leagues",id),{members:arrayRemove(p.removeMember),admins:arrayRemove(p.removeMember)}); }
+      return updateDoc(doc(db,"leagues",id),p); },
+    async saveTeam(id,t){ const ref=t.id?doc(db,"leagues",id,"teams",t.id):doc(collection(db,"leagues",id,"teams")); const {id:_,...body}=t; await setDoc(ref,body); },
+    async deleteTeam(id,tid){ await deleteDoc(doc(db,"leagues",id,"teams",tid)); },
+    async createMatches(id,arr){ for(let i=0;i<arr.length;i+=400){ const b=writeBatch(db); arr.slice(i,i+400).forEach(m=>b.set(doc(collection(db,"leagues",id,"matches")),{...m,status:"scheduled"})); await b.commit(); } },
+    async deleteMatch(id,mid){ await deleteDoc(doc(db,"leagues",id,"matches",mid)); },
+    async saveResult(id,m,source){ const ref=m.id?doc(db,"leagues",id,"matches",m.id):doc(collection(db,"leagues",id,"matches"));
+      const prev=m.id?(await getDoc(ref)).data():null; const {id:_,...body}=m;
+      const after={...(prev||{}),...body,updatedBy:cur.uid,updatedByName:cur.nickname,updatedAt:serverTimestamp()};
+      const b=writeBatch(db); b.set(ref,after);
+      b.set(doc(collection(db,"leagues",id,"matches",ref.id,"history")),{by:cur.uid,byName:cur.nickname,at:Date.now(),source,before:prev?pick(prev):null,after:pick(after)});
+      await b.commit(); return ref.id; },
+    async history(id,mid){ const s=await getDocs(query(collection(db,"leagues",id,"matches",mid,"history"),orderBy("at","desc"))); return s.docs.map(d=>d.data()); },
+    async savePhoto(id,dataUrl){ const ref=doc(collection(db,"leagues",id,"photos")); await setDoc(ref,{data:dataUrl,by:cur.uid,byName:cur.nickname,at:Date.now()}); return ref.id; },
+    async getPhoto(id,pid){ const s=await getDoc(doc(db,"leagues",id,"photos",pid)); return s.data()||null; },
+    async importSetup(id,imp){ const map={}, b=writeBatch(db);
+      imp.teams.forEach(t=>{ const ref=doc(collection(db,"leagues",id,"teams")); map[t.key]=ref.id; const {key,...r}=t; b.set(ref,r); });
+      imp.matches.forEach(m=>b.set(doc(collection(db,"leagues",id,"matches")),{week:m.week,date:m.date,rotation:m.rotation,home:map[m.homeKey],away:map[m.awayKey],status:"scheduled"}));
+      b.update(doc(db,"leagues",id),{calendar:imp.calendar}); await b.commit(); },
+  };
+  return api;
+}
+
+/* ---------- schedule ---------- */
+function roundRobin(ids,start){
+  const t=[...ids]; if(t.length%2) t.push(null); const n=t.length, out=[];
+  for(let r=0;r<n-1;r++){ const d=new Date(start+"T12:00"); d.setDate(d.getDate()+7*r);
+    for(let i=0;i<n/2;i++){ const a=t[i],b=t[n-1-i]; if(a&&b) out.push({week:r+1,date:d.toISOString().slice(0,10),home:r%2?b:a,away:r%2?a:b}); }
+    t.splice(1,0,t.pop()); }
+  return out;
+}
+
+/* ---------- calendar text -> entries ---------- */
+const MONTHS={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+function parseCalendar(text,startYear){
+  const out=[]; let rot=0;
+  for(const raw of String(text).split("\n")){
+    const line=raw.trim(); if(!line||line.startsWith("~~")) continue;
+    let m=line.match(/^(\d{4}-\d{2}-\d{2})\s*[-|–]\s*(.+)$/), date, label;
+    if(m){ date=m[1]; label=m[2]; }
+    else { m=line.match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})\s*[-|–]\s*(.+)$/); if(!m||MONTHS[m[1].toLowerCase()]==null) continue;
+      const mo=MONTHS[m[1].toLowerCase()], y=mo>=6?startYear:startYear+1; date=`${y}-${String(mo+1).padStart(2,"0")}-${m[2].padStart(2,"0")}`; label=m[3]; }
+    const w=label.match(/week\s*(\d+)/i), r=label.match(/rotation\s*(\d+)/i);
+    if(r) rot=+r[1]; else if(w&&!rot) rot=1;
+    out.push({date,label:label.trim(),week:w?+w[1]:null,rotation:w?rot:null,playoff:/playoff/i.test(label)});
+  }
+  return out;
+}
+const calToText=cal=>(cal||[]).map(c=>`${c.date} - ${c.label}`).join("\n");
+
+/* ---------- Winter League 26/27 starting data (from the league sheets) ---------- */
+const WINTER={
+  calendar:`Oct 7 - Kick off DYP - Warm up night
+Oct 14 - Week 1
+Oct 21 - Week 2
+Oct 28 - Week 3
+Nov 4 - Week 4 Rotation 2 starts
+Nov 11 - Week 5
+Nov 18 - Week 6
+Nov 25 - Week 7 Rotation 3 starts
+Dec 2 - Week 8
+Dec 9 - Week 9
+Dec 16 - TG closed for private party
+Dec 23 - Christmas Party
+Dec 30 - Break
+Jan 6 - Week 10 Rotation 4 starts
+Jan 13 - Week 11
+Jan 20 - Week 12
+Jan 27 - Week 13 Rotation 5 starts
+Feb 3 - Week 14
+Feb 10 - Week 15
+Feb 17 - Playoff - Sorting Round
+Feb 24 - Playoff - Elimination Round 1
+Mar 3 - Playoff Finals`,
+  // key: [name, players, tier R2, tier R3, season wk1-6 [W,T,L,PF,PA,GF,GA], rotation 2 [W,T,L,PF,PA,GF,GA]]
+  teams:{
+    thorn:["Thorn in Your Side","JP, Brian, Katrina",3,2,[5,0,1,58,17,473,307],[3,0,0,30,7,234,145]],
+    iyg:["I'm Your Goalie","Khalid, Merv, Jordan",1,1,[5,0,1,45,31,430,384],[2,0,1,22,16,213,184]],
+    wat:["We're All That","Jon, Chris A, Casti",1,1,[4,0,2,40,35,407,409],[3,0,0,23,14,206,199]],
+    mlf:["Mid Life Fantasy","Taha, Marc, Ivan",2,1,[3,2,1,51,26,441,378],[3,0,0,34,5,246,168]],
+    sub:["Do We Have a Sub","Roni, Aribi, Najeh",3,null,[3,0,3,46,27,437,382],[1,0,2,25,12,218,177]],
+    icy:["I'll Carry You","Steve, Mario, Imad",2,2,[3,0,3,43,34,423,382],[1,0,2,19,19,212,195]],
+    tk:["Table Kickers","Jesse, Dan, Chris T",1,1,[3,0,3,39,36,419,403],[1,0,2,20,17,211,202]],
+    jm:["Journeymen","Roland, Manny, Hernan",2,2,[3,0,3,38,38,402,401],[2,0,1,20,17,200,198]],
+    ttt:["Tier Two Trouble","Darryl, Vanh, Oliver",3,3,[3,0,3,35,38,399,358],[2,0,1,20,16,207,138]],
+    yog:["You're Our Goalie","Frank, Mekdad, Moy",1,2,[3,0,3,33,41,386,409],[0,0,3,9,27,175,220]],
+    tri:["Trifocals","Antonio, Uri, Ken",2,3,[3,0,3,28,48,361,433],[0,0,3,3,35,146,243]],
+    hd:["Hope and Dreams","Mary, Vern, Phil",3,3,[2,1,3,31,52,386,439],[2,0,1,19,24,205,213]],
+    wcd:["We Can do This","Israa, Cheryl",3,3,[1,1,4,21,59,319,450],[0,1,2,12,29,149,221]],
+    alr:["Alrighty Then","Brad, Asad, Bini",3,null,[1,0,5,19,45,297,445],[1,0,2,4,22,106,225]],
+  },
+  // rotation 3 schedule (weeks 7-9)
+  r3:{7:[["iyg","wat"],["mlf","tk"],["jm","icy"],["thorn","yog"],["hd","tri"],["wcd","ttt"]],
+      8:[["mlf","wat"],["tk","iyg"],["yog","jm"],["icy","thorn"],["hd","ttt"],["tri","wcd"]],
+      9:[["mlf","iyg"],["wat","tk"],["jm","thorn"],["yog","icy"],["tri","ttt"],["hd","wcd"]]}
+};
+function winterImport(){
+  const calendar=parseCalendar(WINTER.calendar,2026), dateOf=w=>calendar.find(c=>c.week===w)?.date||null;
+  const arr=a=>({w:a[0],t:a[1],l:a[2],pf:a[3],pa:a[4],gf:a[5],ga:a[6]});
+  const teams=Object.entries(WINTER.teams).map(([key,[name,pl,t2,t3,season,r2]])=>{
+    const S=arr(season),R2=arr(r2), R1={}; for(const k in S) R1[k]=S[k]-R2[k];
+    const tiers={}; if(t2) tiers[2]=t2; if(t3) tiers[3]=t3;
+    return {key,name,players:pl.split(",").map(s=>s.trim()),tiers,bonus:0,carry:{1:R1,2:R2}};
+  });
+  const matches=[]; for(const [w,list] of Object.entries(WINTER.r3)) list.forEach(([h,a])=>matches.push({week:+w,date:dateOf(+w),rotation:3,homeKey:h,awayKey:a}));
+  return {calendar,teams,matches};
+}
+
+/* ---------- photo reading ---------- */
+function shrink(file,max,q){ return new Promise((res,rej)=>{ const img=new Image(); img.onload=()=>{ const k=Math.min(1,max/Math.max(img.width,img.height)); const c=document.createElement("canvas"); c.width=Math.round(img.width*k); c.height=Math.round(img.height*k); c.getContext("2d").drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(img.src); c.toBlob(b=>res({blob:b,url:c.toDataURL("image/jpeg",q)}),"image/jpeg",q); }; img.onerror=()=>rej(Error("Could not open that picture.")); img.src=URL.createObjectURL(file); }); }
+const blobB64=b=>new Promise(r=>{ const f=new FileReader(); f.onload=()=>r(f.result.split(",")[1]); f.readAsDataURL(b); });
+async function readSheet(blob,teamNames){
+  const prompt=`This is a photo of a handwritten foosball league score sheet. Known team names: ${JSON.stringify(teamNames)}.
+Extract every match result you can read. Match each team to the closest known team name; if none fits, give the name as written.
+Teams may be written as team names or as their players' names. Each match has points (games won) for each team and usually goals for each team.
+Reply with JSON only, no other text: {"results":[{"home":"team name","away":"team name","homePoints":number,"awayPoints":number,"homeGoals":number or null,"awayGoals":number or null,"week":number or null}],"notes":"anything unclear"}`;
+  let text;
+  if(store.mode==="live"){
+    const {getAI,getGenerativeModel,GoogleAIBackend}=await import(`https://www.gstatic.com/firebasejs/${CONFIG.firebaseVersion}/firebase-ai.js`);
+    const model=getGenerativeModel(getAI(store.app,{backend:new GoogleAIBackend()}),{model:CONFIG.aiModel,generationConfig:{responseMimeType:"application/json"}});
+    const r=await model.generateContent([prompt,{inlineData:{mimeType:"image/jpeg",data:await blobB64(blob)}}]); text=r.response.text();
+  } else {
+    const sample=window.claude?.use?await window.claude.use("sample"):null;
+    if(!sample) throw Error("Photo reading turns on once the app is connected to Firebase.");
+    const lim=await sample.limits?.(); if(lim&&!lim.images) throw Error("Photo reading isn't available here.");
+    text=(await sample(prompt,{images:[blob],modelTier:"default"})).text;
+  }
+  const j=JSON.parse(text.slice(text.indexOf("{"),text.lastIndexOf("}")+1));
+  return {results:Array.isArray(j.results)?j.results:[],notes:String(j.notes||"")};
+}
+
+/* ---------- app state ---------- */
+let store, me=null;
+const st={view:"home",lid:null,tab:"standings",rot:null,rrot:null,league:null,teams:[],matches:[],leagues:[],profiles:{},unsubs:[]};
+const isAdmin=()=>st.league&&me&&(st.league.ownerUid===me.uid||(st.league.admins||[]).includes(me.uid));
+const tname=id=>st.teams.find(t=>t.id===id)?.name||"Unknown team";
+
+/* ---------- render ---------- */
+function render(){
+  const A=$("#app");
+  $("#who").innerHTML=me?`<b>${esc(me.nickname)}</b>${store.mode==="test"?"Test mode":esc(me.email)}`:"";
+  if(!me) return A.innerHTML=authView();
+  if(st.view==="league"&&st.league) return A.innerHTML=testBanner()+leagueView();
+  A.innerHTML=testBanner()+homeView();
+}
+const testBanner=()=>store.mode==="test"?`<div class="banner"><b>Test mode:</b> data stays on this phone. Use “Switch test player” to see how “updated by” works. The live shared version turns on when Firebase is connected.</div>`:"";
+
+function authView(){ return `<div class="card" style="max-width:440px;margin:auto">
+ <h2 id="authT">Sign in</h2>
+ <form id="authF" data-mode="login">
+  <label for="em">Email</label><input id="em" type="email" autocomplete="email" required>
+  <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" minlength="6" required>
+  <div id="nickW" hidden><label for="nk">Nickname (shown on every result you enter)</label><input id="nk" maxlength="24" autocomplete="nickname"></div>
+  <div class="err" id="aerr"></div>
+  <button class="btn pri" style="width:100%" id="asub">Sign in</button>
+ </form>
+ <p class="row" style="justify-content:space-between;margin:14px 0 0"><button class="btn sm" data-act="toggleAuth" id="tgl">New here? Register</button><button class="btn sm" data-act="reset">Forgot password</button></p>
+</div>`; }
+
+function homeView(){
+  const ls=st.leagues.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  return `<div class="card"><h2>Your leagues</h2>${ls.length?ls.map(l=>`<div class="lg" data-act="open" data-id="${esc(l.id)}" role="button" tabindex="0"><div><b>${esc(l.name)}</b><br><small style="color:var(--mute)">${l.ownerUid===me.uid?"Organizer":"Player"} · ${(l.members||[]).length} members</small></div><span class="btn sm">Open</span></div>`).join(""):`<div class="empty">No leagues yet. Create one or join with a code.</div>`}</div>
+  <div class="two">
+   <form class="card" id="joinF"><h3>Join a league</h3><label for="jc">League code</label><input id="jc" maxlength="6" autocapitalize="characters" placeholder="e.g. K7Q2MX" required><div class="err" id="jerr"></div><button class="btn pri">Join</button></form>
+   <form class="card" id="createF"><h3>Create a league</h3><label for="ln">League name</label><input id="ln" maxlength="60" value="${esc(ls.length?"":CONFIG.demoLeague)}" required><div class="err" id="cerr"></div><button class="btn">Create</button></form>
+  </div>
+  <div class="row">${store.mode==="test"?`<button class="btn sm" data-act="switch">Switch test player</button>`:""}<button class="btn sm" data-act="rename">Rename app</button><button class="btn sm" data-act="logout">Sign out</button></div>`;
+}
+
+const cal=()=>st.league?.calendar||[];
+const rotOfWeek=w=>w?(cal().find(c=>c.week===+w)?.rotation||Math.ceil(w/3)):null;
+const rotOf=m=>m.rotation||rotOfWeek(m.week);
+const rotations=()=>{ const r=[...new Set(cal().map(c=>c.rotation).filter(Boolean))]; st.teams.forEach(t=>Object.keys(t.tiers||{}).forEach(k=>r.includes(+k)||r.push(+k))); return r.sort((a,b)=>a-b); };
+function curRot(){ const today=new Date().toISOString().slice(0,10); const past=cal().filter(c=>c.week&&c.date<=today); if(past.length) return past[past.length-1].rotation; const r=rotations(); return r[0]||1; }
+const tierOf=(t,r)=>t.tiers?.[r]??null;
+const played=m=>m.hs!=null&&m.as!=null&&m.status!=="scheduled";
+const Z=()=>({w:0,t:0,l:0,pf:0,pa:0,gf:0,ga:0});
+
+function standings(rot){
+  const L=st.league, rows={};
+  st.teams.forEach(t=>{ const r={id:t.id,name:t.name,players:t.players||[],tier:tierOf(t,rot||curRot()),bonus:rot?0:(+t.bonus||0),...Z()};
+    const c=t.carry||{}; for(const k in c) if(!rot||+k===+rot) for(const f in Z()) r[f]+=+c[k][f]||0;
+    rows[t.id]=r; });
+  st.matches.filter(m=>played(m)&&(!rot||rotOf(m)===+rot)).forEach(m=>{
+    const h=rows[m.home],a=rows[m.away]; if(!h||!a) return;
+    h.pf+=+m.hs;h.pa+=+m.as;a.pf+=+m.as;a.pa+=+m.hs; h.gf+=+(m.hg||0);h.ga+=+(m.ag||0);a.gf+=+(m.ag||0);a.ga+=+(m.hg||0);
+    if(+m.hs>+m.as){h.w++;a.l++;} else if(+m.hs<+m.as){a.w++;h.l++;} else {h.t++;a.t++;}
+  });
+  let out=Object.values(rows).map(r=>({...r,mp:r.w+r.t+r.l,pts:r.w*L.ptsWin+r.t*L.ptsDraw+r.l*L.ptsLoss+r.bonus}));
+  if(rot) out=out.filter(r=>r.tier!=null||r.mp);
+  return out.sort((x,y)=>y.pts-x.pts||y.w-x.w||y.pf-x.pf||x.name.localeCompare(y.name));
+}
+
+function leagueView(){
+  const L=st.league, adm=isAdmin();
+  const tabs=[["standings","Standings"],["results","Results"],["teams","Teams"],["league","League"]];
+  let body="";
+  if(st.tab==="standings") body=standingsView();
+  if(st.tab==="results") body=resultsView(adm);
+  if(st.tab==="teams") body=teamsView(adm);
+  if(st.tab==="league") body=settingsView(adm);
+  return `<div class="row"><button class="btn sm" data-act="home">‹ Leagues</button><div class="grow"></div><span class="chip live">● Live</span></div>
+  <h2 style="margin-top:12px">${esc(L.name)}</h2>
+  <div class="tabs" role="tablist">${tabs.map(([k,v])=>`<button class="tab" role="tab" aria-selected="${st.tab===k}" data-act="tab" data-id="${k}">${v}</button>`).join("")}</div>${body}`;
+}
+const pills=(cur,items)=>`<div class="pills">${items.map(([v,l])=>`<button class="pill" aria-pressed="${String(cur)===String(v)}" data-act="rot" data-id="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
+
+function standingsView(){
+  if(!st.teams.length) return `<div class="card empty">No teams yet. The organizer adds them under Teams${isAdmin()?", or loads the Winter League data under League":""}.</div>`;
+  const L=st.league, rot=st.rot==null?"":st.rot, r=standings(rot?+rot:0), cr=curRot();
+  const head=`<thead><tr><th>#</th><th>Team</th><th>Pts</th>${rot?"":`<th class="hm">Bonus</th>`}<th>Tier</th><th>W</th><th>T</th><th>L</th><th>PF</th><th>PA</th><th class="hm">GF</th><th class="hm">GA</th><th>+/-</th></tr></thead>`;
+  const tr=(x,i)=>`<tr class="${i===0&&x.mp?"lead":""}"><td class="num">${i+1}</td><td><b>${esc(x.name)}</b><br><small style="color:var(--mute)">${esc(x.players.filter(Boolean).join(", "))}</small></td><td class="num pts">${x.pts}</td>${rot?"":`<td class="num hm">${x.bonus||""}</td>`}<td class="num">${x.tier??""}</td><td class="num">${x.w}</td><td class="num">${x.t}</td><td class="num">${x.l}</td><td class="num">${x.pf}</td><td class="num">${x.pa}</td><td class="num hm">${x.gf}</td><td class="num hm">${x.ga}</td><td class="num">${x.gf-x.ga>0?"+":""}${x.gf-x.ga}</td></tr>`;
+  let tbl;
+  if(rot){ const tiers=[...new Set(r.map(x=>x.tier))].sort((a,b)=>(a??9)-(b??9));
+    tbl=tiers.map(t=>{ const g=r.filter(x=>x.tier===t); return `<div class="wk">${t!=null?"Tier "+esc(t):"No tier"}</div><div class="scroll"><table>${head}<tbody>${g.map(tr).join("")}</tbody></table></div>`; }).join(""); }
+  else tbl=`<div class="scroll"><table>${head}<tbody>${r.map(tr).join("")}</tbody></table></div>`;
+  return pills(rot,[["","Season"],...rotations().map(n=>[n,"Rotation "+n+(n===cr?" (now)":"")])])+
+  `<div class="card">${tbl}<p style="font-size:13px;color:var(--mute);margin:10px 0 0">League points: ${L.ptsWin}-win, ${L.ptsDraw}-tie, ${L.ptsLoss}-loss${rot?"":" + tier bonus"}. PF/PA = points for/against, GF/GA = goals, +/- = goal difference. Ties broken by wins, then points for.</p></div>`;
+}
+
+function matchHtml(m,adm){
+  const done=played(m);
+  return `<div class="match"><div class="t">${esc(tname(m.home))}</div><div class="score ${done?"":"pend"}">${done?`${esc(m.hs)} – ${esc(m.as)}`:"vs"}</div><div class="t r">${esc(tname(m.away))}</div>
+    <div class="meta">${done&&(m.hg!=null||m.ag!=null)?`<span>Goals ${esc(m.hg??"–")}–${esc(m.ag??"–")}</span>`:""}${m.status==="final"?`<span class="chip final">Final · locked</span>`:""}${m.updatedByName?`<span>Updated by <b>${esc(m.updatedByName)}</b> · ${esc(fmtTime(m.updatedAt))}</span>`:""}
+    ${(m.status!=="final"||adm)?`<a data-act="edit" data-id="${esc(m.id)}">${done?"Edit":"Enter result"}</a>`:""}${m.updatedByName?`<a data-act="hist" data-id="${esc(m.id)}">History</a>`:""}${m.photoId?`<a data-act="photo" data-id="${esc(m.photoId)}">Sheet photo</a>`:""}
+    ${adm&&done?`<a data-act="lock" data-id="${esc(m.id)}">${m.status==="final"?"Unlock":"Lock as final"}</a>`:""}${adm?`<a data-act="delMatch" data-id="${esc(m.id)}">Delete</a>`:""}</div></div>`;
+}
+function resultsView(adm){
+  const cr=curRot(), sel=st.rrot==null?String(cr):st.rrot;
+  const top=`<div class="row" style="margin-bottom:12px"><button class="btn pri" data-act="scan">📷 Scan paper sheet</button><button class="btn" data-act="newMatch">+ Add result</button>${adm?`<button class="btn sm" data-act="schedule">Make schedule</button>`:""}</div>`;
+  const tierSort=(a,b)=>{ const t=x=>tierOf(st.teams.find(y=>y.id===x.home)||{},rotOf(x))??9; return t(a)-t(b)||String(a.id).localeCompare(String(b.id)); };
+  const byWeek={}; st.matches.forEach(m=>{ const k=m.week||"x"; (byWeek[k]=byWeek[k]||[]).push(m); });
+  const today=new Date().toISOString().slice(0,10);
+  let out="", shown=new Set();
+  const entries=cal().length?cal():[...new Set(st.matches.map(m=>m.week).filter(Boolean))].sort((a,b)=>a-b).map(w=>({week:w,rotation:rotOfWeek(w),label:"Week "+w}));
+  entries.forEach(c=>{
+    if(sel!=="all"&&(!c.week||String(c.rotation)!==sel)) return;
+    if(c.week){ shown.add(c.week); const ms=(byWeek[c.week]||[]).sort(tierSort);
+      out+=`<div class="wk ${c.date===today?"now":""}">${esc(c.label)}${c.date?" · "+esc(fmtDate(c.date)):""}</div>${ms.map(m=>matchHtml(m,adm)).join("")||`<div class="empty" style="padding:10px">No matches scheduled.</div>`}`; }
+    else out+=`<div class="night ${c.date<today?"past":""}"><b>${esc(fmtDate(c.date))}</b> · ${esc(c.label)}</div>`;
+  });
+  const extra=st.matches.filter(m=>!m.week||(!shown.has(m.week)&&sel==="all"&&!cal().some(c=>c.week===m.week)));
+  if(sel==="all"||sel==="x") if(extra.length) out+=`<div class="wk">Other matches</div>${extra.map(m=>matchHtml(m,adm)).join("")}`;
+  return top+pills(sel,[...rotations().map(n=>[String(n),"Rotation "+n+(n===cr?" (now)":"")]),["all","Full calendar"]]).replace(/data-act="rot"/g,'data-act="rrot"')+`<div class="card">${out||`<div class="empty">Nothing here yet.</div>`}</div>`;
+}
+
+function teamsView(adm){
+  const cr=curRot(), ts=[...st.teams].sort((a,b)=>(tierOf(a,cr)??9)-(tierOf(b,cr)??9)||a.name.localeCompare(b.name));
+  return `${adm?`<div class="row" style="margin-bottom:12px"><button class="btn pri" data-act="team">+ Add team</button></div>`:""}
+  <div class="card">${ts.length?ts.map(t=>`<div class="lg" ${adm?`data-act="team" data-id="${esc(t.id)}" role="button" tabindex="0"`:""}><div><b>${esc(t.name)}</b> <small class="chip">${tierOf(t,cr)!=null?"Tier "+esc(tierOf(t,cr)):"Not in rotation "+cr}</small><br><small style="color:var(--mute)">${esc((t.players||[]).filter(Boolean).join(" · ")||"Players not set")}</small></div>${adm?`<span class="btn sm">Edit</span>`:""}</div>`).join(""):`<div class="empty">No teams yet.</div>`}</div>`;
+}
+
+function settingsView(adm){
+  const L=st.league, mem=L.members||[];
+  return `<div class="card"><h3>Invite players</h3><p style="margin:0 0 6px">Players open the app, register, tap <b>Join a league</b> and enter:</p>
+   <div class="code">${esc(L.code||"——")}</div>
+   <div class="row" style="margin-top:8px"><button class="btn sm" data-act="copyCode">Copy invite</button>${adm?`<button class="btn sm" data-act="newCode">New code</button>`:""}</div></div>
+  ${adm&&!st.teams.length?`<div class="card"><h3>Load Winter League 26/27</h3><p style="font-size:14px;margin-top:0">Adds the 14 teams and players, the season calendar, the totals from weeks 1–6 (rotations 1 and 2), the tiers, and the rotation 3 schedule (weeks 7–9).</p><button class="btn pri" data-act="importWinter">Load the data</button></div>`:""}
+  ${adm?`<form class="card" id="setF"><h3>League settings</h3><label for="sn">League name</label><input id="sn" value="${esc(L.name)}" maxlength="60" required>
+   <div class="row"><div class="grow"><label for="pw1">Win pts</label><input id="pw1" type="number" min="0" max="10" value="${L.ptsWin}"></div><div class="grow"><label for="pd1">Tie pts</label><input id="pd1" type="number" min="0" max="10" value="${L.ptsDraw}"></div><div class="grow"><label for="pl1">Loss pts</label><input id="pl1" type="number" min="0" max="10" value="${L.ptsLoss}"></div></div>
+   <p><button class="btn pri">Save settings</button></p></form>
+   <form class="card" id="calF"><h3>Calendar</h3><p style="font-size:14px;margin-top:0">One night per line: <b>date - description</b>. Write “Week 8” for league nights and “Rotation 4 starts” where a rotation begins. Lines starting with ~~ are skipped.</p>
+   <textarea id="calT" rows="12" style="width:100%;font:15px/1.4 Barlow,sans-serif;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)">${esc(calToText(L.calendar))}</textarea>
+   <p><button class="btn pri">Save calendar</button></p></form>`:`<div class="card"><h3>Calendar</h3>${cal().map(c=>`<div class="night"><b>${esc(fmtDate(c.date))}</b> · ${esc(c.label)}</div>`).join("")||`<div class="empty">No calendar yet.</div>`}</div>`}
+  <div class="card"><h3>Members (${mem.length})</h3>${mem.map(u=>`<div class="lg" style="cursor:default"><div><b>${esc(st.profiles[u]?.nickname||"…")}</b> <small style="color:var(--mute)">${u===L.ownerUid?"Organizer":(L.admins||[]).includes(u)?"Co-organizer":"Player"}</small></div>
+   ${adm&&u!==L.ownerUid&&u!==me.uid?`<div class="row"><button class="btn sm" data-act="admin" data-id="${esc(u)}">${(L.admins||[]).includes(u)?"Remove co-org":"Make co-org"}</button><button class="btn sm dng" data-act="kick" data-id="${esc(u)}">Remove</button></div>`:""}</div>`).join("")}</div>`;
+}
+
+/* ---------- dialogs ---------- */
+const dlg=$("#dlg"); const open=h=>{ $("#dlgBody").innerHTML=h; if(!dlg.open) dlg.showModal(); }; const close=()=>dlg.close();
+const teamOpts=sel=>[...st.teams].sort((a,b)=>a.name.localeCompare(b.name)).map(t=>`<option value="${esc(t.id)}" ${t.id===sel?"selected":""}>${esc(t.name)}</option>`).join("");
+
+function editMatch(m){
+  if(st.teams.length<2) return toast("Add at least two teams first.");
+  m=m||{home:st.teams[0]?.id,away:st.teams[1]?.id};
+  open(`<form id="mF" data-id="${esc(m.id||"")}"><h3>${m.id?"Enter / edit result":"Add result"}</h3>
+   ${m.week?`<p style="margin:0;color:var(--mute)">Week ${esc(m.week)}${m.date?" · "+esc(fmtDate(m.date)):""}</p>`:`<label for="mw">Week (optional)</label><input id="mw" type="number" min="1" max="99" inputmode="numeric">`}
+   <div class="two"><div><label for="mh">Team 1</label><select id="mh">${teamOpts(m.home)}</select></div><div><label for="ma">Team 2</label><select id="ma">${teamOpts(m.away)}</select></div></div>
+   <div class="two"><div><label for="ms1">Team 1 points</label><input id="ms1" type="number" inputmode="numeric" min="0" max="99" value="${esc(m.hs??"")}" required></div><div><label for="ms2">Team 2 points</label><input id="ms2" type="number" inputmode="numeric" min="0" max="99" value="${esc(m.as??"")}" required></div></div>
+   <div class="two"><div><label for="mg1">Team 1 goals</label><input id="mg1" type="number" inputmode="numeric" min="0" max="999" value="${esc(m.hg??"")}"></div><div><label for="mg2">Team 2 goals</label><input id="mg2" type="number" inputmode="numeric" min="0" max="999" value="${esc(m.ag??"")}"></div></div>
+   <p style="font-size:14px;color:var(--mute)">More points wins the match (${st.league.ptsWin} league pts), equal points is a tie. Saved as <b>${esc(me.nickname)}</b>, and everyone will see who entered it.</p>
+   <div class="err" id="merr"></div><div class="row"><button class="btn pri">Save result</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
+}
+async function showHist(mid){
+  open(`<h3>Change history</h3><div id="hl" class="empty">Loading…</div><p><button class="btn" data-act="close">Close</button></p>`);
+  const h=await store.history(st.lid,mid);
+  $("#hl").outerHTML=h.length?h.map(x=>`<div class="hist"><b>${esc(x.byName)}</b> · ${esc(fmtTime(x.at))} ${x.source==="scan"?"· from sheet photo":x.source==="lock"?"· lock change":""}<br>${x.before&&x.before.hs!=null?`${esc(x.before.hs)}–${esc(x.before.as)} → `:""}<b>${esc(x.after.hs??"")}–${esc(x.after.as??"")}</b>${x.after.hg!=null?` (goals ${esc(x.after.hg)}–${esc(x.after.ag)})`:""} ${esc(tname(x.after.home))} vs ${esc(tname(x.after.away))}${x.after.status==="final"?" · locked":""}</div>`).join(""):`<div class="empty">No changes yet.</div>`;
+}
+function editTeam(t){
+  t=t||{name:"",players:["","",""],tiers:{},bonus:0}; const p=[...(t.players||[]),"","",""].slice(0,Math.max(3,(t.players||[]).length));
+  const rs=rotations().length?rotations():[1];
+  open(`<form id="tF" data-id="${esc(t.id||"")}"><h3>${t.id?"Edit team":"Add team"}</h3><label for="tn">Team name</label><input id="tn" maxlength="40" value="${esc(t.name)}" required>
+   ${p.map((x,i)=>`<label for="tp${i}">Player ${i+1}</label><input class="tpl" id="tp${i}" maxlength="40" value="${esc(x)}">`).join("")}
+   <label>Tier in each rotation</label><div class="row">${rs.map(r=>`<div style="width:84px"><small>Rot. ${r}</small><select class="trt" data-r="${r}"><option value="">–</option>${[1,2,3,4].map(n=>`<option ${tierOf(t,r)===n?"selected":""}>${n}</option>`).join("")}</select></div>`).join("")}</div>
+   <label for="tb">Tier bonus (league points)</label><input id="tb" type="number" min="-20" max="20" value="${esc(t.bonus||0)}">
+   <div class="row" style="margin-top:14px"><button class="btn pri">Save</button><button type="button" class="btn" data-act="close">Cancel</button>${t.id?`<button type="button" class="btn dng" data-act="delTeam" data-id="${esc(t.id)}">Delete</button>`:""}</div></form>`);
+}
+function scheduleDlg(){
+  const rs=rotations(), cr=curRot();
+  open(`<form id="schF"><h3>Make rotation schedule</h3><p style="font-size:14px;margin-top:0">Every team plays each team in its tier once, spread over that rotation's weeks from the calendar. Set each team's tier first (Teams tab).</p>
+   <label for="sr">Rotation</label><select id="sr">${rs.map(r=>`<option ${r===cr+1?"selected":""}>${r}</option>`).join("")}</select>
+   <div class="err" id="scherr"></div><div class="row" style="margin-top:12px"><button class="btn pri">Create schedule</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`);
+}
+function rotationSchedule(r){
+  const weeks=cal().filter(c=>c.week&&c.rotation===r).map(c=>c);
+  if(!weeks.length) throw Error("That rotation has no weeks in the calendar.");
+  const tiers={}; st.teams.forEach(t=>{ const x=tierOf(t,r); if(x!=null) (tiers[x]=tiers[x]||[]).push(t.id); });
+  if(!Object.keys(tiers).length) throw Error(`No team has a tier for rotation ${r} yet (Teams tab).`);
+  const out=[]; Object.values(tiers).forEach(ids=>roundRobin(ids,weeks[0].date).forEach(m=>{ const wk=weeks[(m.week-1)%weeks.length]; out.push({home:m.home,away:m.away,week:wk.week,date:wk.date,rotation:r}); }));
+  return out;
+}
+let scan=null;
+function scanDlg(){
+  scan={photo:null,rows:[]};
+  open(`<h3>Scan paper score sheet</h3><p style="font-size:14px;margin-top:0">Take a photo of the sheet (or pick one from your gallery). The app reads the scores, you check them, then save.</p>
+  <label for="sf">Photo</label><input id="sf" type="file" accept="image/*">
+  <div id="sOut"></div><div class="err" id="serr"></div>
+  <div class="row" style="margin-top:12px"><button class="btn pri" id="sRead" data-act="readScan" disabled>Read sheet</button><button class="btn" data-act="close">Cancel</button></div>`);
+}
+function scanRows(notes){
+  const n=v=>esc(v??"");
+  $("#sOut").innerHTML=`${notes?`<p style="font-size:14px;color:var(--mute)">Note: ${esc(notes)}</p>`:""}<p style="font-size:14px"><b>Check every line</b>, then save. Fix any misread number.</p>
+  ${scan.rows.map((r,i)=>`<div class="srow" data-i="${i}"><div class="two"><select aria-label="Team 1">${teamOpts(r.home)}</select><select aria-label="Team 2">${teamOpts(r.away)}</select></div>
+   <div class="sn"><span>Pts</span><input aria-label="Team 1 points" type="number" inputmode="numeric" value="${n(r.hs)}"><input aria-label="Team 2 points" type="number" inputmode="numeric" value="${n(r.as)}"><span>Goals</span><input aria-label="Team 1 goals" type="number" inputmode="numeric" value="${n(r.hg)}"><input aria-label="Team 2 goals" type="number" inputmode="numeric" value="${n(r.ag)}"><button class="btn sm dng" data-act="dropRow" data-id="${i}" aria-label="Remove line">✕</button></div></div>`).join("")||`<div class="empty">No results found. Try a clearer, straight-on photo.</div>`}
+  ${scan.rows.length?`<button class="btn pri" data-act="saveScan">Save ${scan.rows.length} result${scan.rows.length>1?"s":""}</button>`:""}`;
+  $("#sRead").hidden=true;
+}
+const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+function matchTeam(n){ const k=norm(n); return st.teams.find(t=>norm(t.name)===k)?.id||st.teams.find(t=>k&&(norm(t.name).includes(k)||k.includes(norm(t.name))))?.id||st.teams[0]?.id; }
+
+/* ---------- league subscriptions ---------- */
+function openLeague(id){
+  st.unsubs.forEach(u=>u()); st.unsubs=[]; st.lid=id; st.view="league"; st.tab=location.hash.slice(1)||"standings"; if(!["standings","results","teams","league"].includes(st.tab)) st.tab="standings";
+  st.league=null; st.teams=[]; st.matches=[];
+  st.unsubs.push(store.watchLeague(id,async l=>{ if(!l){ st.view="home"; return render(); } st.league=l; const miss=(l.members||[]).filter(u=>!st.profiles[u]); if(miss.length) Object.assign(st.profiles,await store.profiles(miss)); render(); }));
+  st.unsubs.push(store.watchTeams(id,t=>{ st.teams=t; render(); }));
+  st.unsubs.push(store.watchMatches(id,m=>{ st.matches=m; render(); }));
+  try{ localStorage.setItem("ofm.last",id); }catch{}
+}
+
+/* ---------- events ---------- */
+const busy=async(btn,fn,errEl)=>{ if(btn) btn.disabled=true; if(errEl) errEl.textContent=""; try{ await fn(); }catch(e){ console.error(e); const msg=friendly(e); errEl?errEl.textContent=msg:toast(msg); } finally{ if(btn&&btn.isConnected) btn.disabled=false; } };
+const friendly=e=>{ const c=e?.code||""; if(c.includes("invalid-credential")||c.includes("wrong-password")||c.includes("user-not-found")) return "Wrong email or password."; if(c.includes("email-already")) return "That email is already registered."; if(c.includes("weak-password")) return "Password needs at least 6 characters."; if(c.includes("permission")) return "You don't have permission to do that (the match may be locked)."; return e?.message||"Something went wrong."; };
+
+document.addEventListener("submit",async e=>{
+  e.preventDefault(); const f=e.target, b=f.querySelector("button:not([type=button])");
+  if(f.id==="authF") return busy(b,async()=>{ const reg=f.dataset.mode==="reg", em=$("#em").value.trim(), pw=$("#pw").value;
+    if(reg){ const nk=$("#nk").value.trim(); if(nk.length<2) throw Error("Pick a nickname (2+ letters)."); await store.register(em,pw,nk); } else await store.login(em,pw); },$("#aerr"));
+  if(f.id==="joinF") return busy(b,async()=>{ openLeague(await store.joinLeague($("#jc").value)); toast("Joined!"); },$("#jerr"));
+  if(f.id==="createF") return busy(b,async()=>{ openLeague(await store.createLeague($("#ln").value.trim())); st.tab="league"; toast("League created. Share the code!"); },$("#cerr"));
+  if(f.id==="setF") return busy(b,async()=>{ await store.updateLeague(st.lid,{name:$("#sn").value.trim(),ptsWin:+$("#pw1").value||0,ptsDraw:+$("#pd1").value||0,ptsLoss:+$("#pl1").value||0}); toast("Saved"); });
+  if(f.id==="mF") return busy(b,async()=>{ const h=$("#mh").value,a=$("#ma").value; if(h===a) throw Error("Pick two different teams.");
+    const hs=$("#ms1").value, as=$("#ms2").value; if(hs===""||as==="") throw Error("Enter both scores.");
+    const old=st.matches.find(x=>x.id===f.dataset.id), g=id=>$(id).value===""?null:+$(id).value, wk=$("#mw")?+$("#mw").value||null:null;
+    await store.saveResult(st.lid,{...(f.dataset.id?{id:f.dataset.id}:{week:wk,date:(wk&&cal().find(c=>c.week===wk)?.date)||new Date().toISOString().slice(0,10)}),home:h,away:a,hs:+hs,as:+as,hg:g("#mg1"),ag:g("#mg2"),status:old?.status==="final"?"final":"played"},"manual"); close(); toast("Result saved, everyone sees it now"); },$("#merr"));
+  if(f.id==="tF") return busy(b,async()=>{ const old=st.teams.find(t=>t.id===f.dataset.id)||{}; const tiers={}; document.querySelectorAll(".trt").forEach(x=>{ if(x.value) tiers[x.dataset.r]=+x.value; });
+    const {id:_i,...rest}=old; await store.saveTeam(st.lid,{...rest,id:f.dataset.id||undefined,name:$("#tn").value.trim(),players:[...document.querySelectorAll(".tpl")].map(x=>x.value.trim()).filter(Boolean),tiers,bonus:+$("#tb").value||0}); close(); });
+  if(f.id==="schF") return busy(b,async()=>{ const ms=rotationSchedule(+$("#sr").value); await store.createMatches(st.lid,ms); close(); toast(`${ms.length} matches scheduled`); },$("#scherr"));
+  if(f.id==="calF") return busy(b,async()=>{ const yr=+(cal()[0]?.date||new Date().toISOString()).slice(0,4); const c=parseCalendar($("#calT").value,yr); if(!c.length) throw Error("No dates found."); await store.updateLeague(st.lid,{calendar:c}); toast("Calendar saved"); });
+});
+
+document.addEventListener("change",async e=>{
+  if(e.target.id==="sf"&&e.target.files[0]) await busy(null,async()=>{ const f=e.target.files[0]; scan.read=await shrink(f,1600,.8); scan.photo=await shrink(f,1000,.6);
+    $("#sOut").innerHTML=`<img class="photo" src="${scan.photo.url}" alt="Score sheet photo">`; $("#sRead").disabled=false; },$("#serr"));
+});
+
+document.addEventListener("click",async e=>{
+  const el=e.target.closest("[data-act]"); if(!el) return; const act=el.dataset.act, id=el.dataset.id;
+  if(act==="toggleAuth"){ const f=$("#authF"), reg=f.dataset.mode!=="reg"; f.dataset.mode=reg?"reg":"login"; $("#nickW").hidden=!reg; $("#nk").required=reg; $("#authT").textContent=reg?"Register":"Sign in"; $("#asub").textContent=reg?"Create account":"Sign in"; el.textContent=reg?"Have an account? Sign in":"New here? Register"; $("#pw").autocomplete=reg?"new-password":"current-password"; }
+  if(act==="reset") busy(el,async()=>{ const em=$("#em").value.trim(); if(!em) throw Error("Type your email above first."); await store.resetPassword(em); $("#aerr").textContent=""; toast("Reset email sent"); },$("#aerr"));
+  if(act==="logout"){ st.unsubs.forEach(u=>u()); st.view="home"; await store.logout(); }
+  if(act==="open") openLeague(id);
+  if(act==="home"){ st.unsubs.forEach(u=>u()); st.unsubs=[]; st.view="home"; st.league=null; history.replaceState(null,"",location.pathname); try{localStorage.removeItem("ofm.last")}catch{} render(); }
+  if(act==="tab"){ st.tab=id; history.replaceState(null,"","#"+id); render(); }
+  if(act==="close") close();
+  if(act==="rot"){ st.rot=id; render(); }
+  if(act==="rrot"){ st.rrot=id; render(); }
+  if(act==="importWinter") busy(el,async()=>{ el.textContent="Loading…"; await store.importSetup(st.lid,winterImport()); st.tab="standings"; render(); toast("Winter League 26/27 loaded"); });
+  if(act==="edit") editMatch(st.matches.find(m=>m.id===id));
+  if(act==="newMatch") editMatch();
+  if(act==="hist") showHist(id);
+  if(act==="photo"){ open(`<h3>Score sheet photo</h3><div id="ph" class="empty">Loading…</div><p><button class="btn" data-act="close">Close</button></p>`); const p=await store.getPhoto(st.lid,id);
+    $("#ph").outerHTML=p&&String(p.data).startsWith("data:image/")?`<p style="font-size:14px">Uploaded by <b>${esc(p.byName)}</b> · ${esc(fmtTime(p.at))}</p><img class="photo" alt="Score sheet" src="${esc(p.data)}">`:`<div class="empty">Photo not found.</div>`; }
+  if(act==="lock"){ const m=st.matches.find(x=>x.id===id); busy(el,()=>store.saveResult(st.lid,{id,status:m.status==="final"?"played":"final"},"lock")); }
+  if(act==="delMatch"){ if(el.dataset.sure){ busy(el,()=>store.deleteMatch(st.lid,id)); } else { el.dataset.sure=1; el.textContent="Tap again to delete"; } }
+  if(act==="team") editTeam(st.teams.find(t=>t.id===id));
+  if(act==="delTeam"){ if(el.dataset.sure){ await store.deleteTeam(st.lid,id); close(); } else { el.dataset.sure=1; el.textContent="Tap again to delete"; } }
+  if(act==="schedule"){ if(st.teams.length<2) return toast("Add at least two teams first."); scheduleDlg(); }
+  if(act==="copyCode"){ const t=`Join "${st.league.name}" on ${$("#appName").textContent}: open the app, register, tap Join a league and enter code ${st.league.code}\n${location.href.split("#")[0]}`; try{ await navigator.clipboard.writeText(t); toast("Invite copied"); }catch{ toast("Code: "+st.league.code); } }
+  if(act==="newCode"){ if(el.dataset.sure){ busy(el,async()=>{ await store.updateLeague(st.lid,{code:mkCode()}); toast("New code made. The old one stops working."); }); } else { el.dataset.sure=1; el.textContent="Tap again: old code stops working"; } }
+  if(act==="admin"){ const a=new Set(st.league.admins||[]); a.has(id)?a.delete(id):a.add(id); busy(el,()=>store.updateLeague(st.lid,{admins:[...a]})); }
+  if(act==="kick"){ if(el.dataset.sure){ busy(el,()=>store.mode==="live"?store.updateLeague(st.lid,{removeMember:id}):store.updateLeague(st.lid,{members:st.league.members.filter(u=>u!==id),admins:(st.league.admins||[]).filter(u=>u!==id)})); } else { el.dataset.sure=1; el.textContent="Tap again to remove"; } }
+  if(act==="scan"){ if(st.teams.length<2) return toast("Add at least two teams first."); scanDlg(); }
+  if(act==="readScan") busy(el,async()=>{ el.textContent="Reading…"; try{ const r=await readSheet(scan.read.blob,st.teams.map(t=>t.name+" ("+(t.players||[]).filter(Boolean).join(", ")+")"));
+      const num=v=>v!=null&&v!==""&&Number.isFinite(+v)?+v:""; scan.rows=r.results.map(x=>({home:matchTeam(x.home),away:matchTeam(x.away),hs:num(x.homePoints),as:num(x.awayPoints),hg:num(x.homeGoals),ag:num(x.awayGoals),week:x.week})); scanRows(r.notes); } finally{ el.textContent="Read sheet"; } },$("#serr"));
+  if(act==="dropRow"){ syncRows(); scan.rows.splice(+id,1); scanRows(""); }
+  if(act==="saveScan") busy(el,async()=>{ syncRows(); const bad=scan.rows.find(r=>r.home===r.away||r.hs===""||r.as===""); if(bad) throw Error("Each line needs two different teams and both scores.");
+      const pid=await store.savePhoto(st.lid,scan.photo.url); let n=0;
+      for(const r of scan.rows){ const ex=st.matches.find(m=>m.status!=="final"&&((m.home===r.home&&m.away===r.away)||(m.home===r.away&&m.away===r.home))&&m.hs==null) ;
+        const flip=ex&&ex.home!==r.home; const g=v=>v===""||v==null?null:+v; await store.saveResult(st.lid,{...(ex?{id:ex.id}:{week:+r.week||null,date:new Date().toISOString().slice(0,10)}),home:ex?ex.home:r.home,away:ex?ex.away:r.away,hs:+(flip?r.as:r.hs),as:+(flip?r.hs:r.as),hg:g(flip?r.ag:r.hg),ag:g(flip?r.hg:r.ag),status:"played",photoId:pid},"scan"); n++; }
+      close(); toast(`${n} result${n>1?"s":""} saved from the sheet`); },$("#serr"));
+  if(act==="switch"){ const us=await store.testUsers(); open(`<h3>Switch test player</h3><p style="font-size:14px">Pretend to be another player on this phone, to test “updated by” and permissions.</p>${us.map(u=>`<div class="lg" data-act="swTo" data-id="${esc(u.uid)}" role="button" tabindex="0"><b>${esc(u.nickname)}</b><span class="btn sm">${u.uid===me.uid?"Current":"Use"}</span></div>`).join("")}<p class="row"><button class="btn" data-act="newTest">+ Register another test player</button><button class="btn" data-act="close">Close</button></p>`); }
+  if(act==="swTo"){ close(); await store.switchTo(id); }
+  if(act==="newTest"){ close(); st.unsubs.forEach(u=>u()); st.view="home"; await store.logout(); setTimeout(()=>$("[data-act=toggleAuth]")?.click(),50); }
+  if(act==="rename"){ open(`<form id="rnF"><h3>Rename the app</h3><label for="an">App name</label><input id="an" maxlength="40" value="${esc($("#appName").textContent)}" required><div class="err" id="rerr"></div><div class="row" style="margin-top:12px"><button class="btn pri">Save</button><button type="button" class="btn" data-act="close">Cancel</button></div></form>`); }
+});
+document.addEventListener("submit",e=>{ if(e.target.id==="rnF") busy(e.target.querySelector("button"),async()=>{ await store.setAppName($("#an").value.trim()); close(); toast("App renamed"); },$("#rerr")); });
+document.addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.matches(".lg[role=button]")) e.target.click(); });
+function syncRows(){ document.querySelectorAll(".srow").forEach(r=>{ const i=+r.dataset.i, s=r.querySelectorAll("select"), n=r.querySelectorAll("input"); Object.assign(scan.rows[i],{home:s[0].value,away:s[1].value,hs:n[0].value,as:n[1].value,hg:n[2].value,ag:n[3].value}); }); }
+
+/* ---------- start ---------- */
+(async()=>{
+  try{ store=CONFIG.firebase?await firebaseStore(CONFIG.firebase):demoStore(); }
+  catch(e){ console.error(e); $("#app").innerHTML=`<div class="card err">Could not connect to Firebase. Check the config. Starting in test mode.</div>`; store=demoStore(); }
+  store.watchAppName(n=>{ const name=n||CONFIG.appName; $("#appName").textContent=name; document.title=name; });
+  let leaguesUnsub=null;
+  store.onAuth(u=>{
+    const changed=(u?.uid)!==(me?.uid); me=u;
+    if(changed){ leaguesUnsub?.(); leaguesUnsub=null; st.leagues=[]; st.unsubs.forEach(x=>x()); st.unsubs=[]; st.view="home";
+      if(u){ leaguesUnsub=store.watchMyLeagues(ls=>{ st.leagues=ls; if(st.view==="home") render(); }); let last=null; try{last=localStorage.getItem("ofm.last")}catch{} if(last) openLeague(last); } }
+    render();
+  });
+})();
+}
+</script>
+</body>
+</html>
