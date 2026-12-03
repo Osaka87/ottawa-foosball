@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DualFold">
+<meta name="theme-color" content="#0b0c10">
+<title>DualFold</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a device boot screen, confident and quiet
+   IDEA: two panes of one phone; the hinge seam is the motif
+   PICTURE: the live spanned canvas itself
+   COLOUR and TYPE: near-black, hot orange (left) + electric cyan (right); Inter, Anton for the banner
+   LAYOUT: full-bleed canvas per screen, one floating menu button on the outer edge */
+:root{--bg:#0b0c10;--ink:#f3f1ec;--mut:#9aa0a8;--L:#ff7a1a;--R:#18d6ff;--card:#15171d}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+button,input{font:inherit}
+button{min-height:44px;border:0;border-radius:12px;padding:10px 16px;background:#252831;color:var(--ink);font-weight:600;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--R);outline-offset:2px}
+input{font-size:16px;padding:12px 14px;border-radius:12px;border:1px solid #333845;background:#0f1116;color:var(--ink)}
+#setup{position:fixed;inset:0;overflow:auto;padding:max(24px,env(safe-area-inset-top)) 20px 32px}
+.wrap{max-width:520px;margin:0 auto}
+h1{font:800 44px/1.05 Inter,sans-serif;margin:10px 0 6px;letter-spacing:-.02em}
+h1 b{color:var(--L)}h1 i{font-style:normal;color:var(--R)}
+.lead{color:var(--mut);margin:0 0 22px}
+.hinge{position:relative;height:150px;margin:0 0 24px;border-radius:20px;background:linear-gradient(118deg,#15171d 36%,var(--L) 36% 41%,#15171d 41% 58%,var(--R) 58% 63%,#15171d 63%);background-size:200% 100%;animation:sl 6s linear infinite alternate}
+.hinge::after{content:"";position:absolute;left:calc(50% - 7px);top:-2px;bottom:-2px;width:14px;background:var(--bg)}
+@keyframes sl{to{background-position-x:100%}}
+@media(prefers-reduced-motion:reduce){.hinge{animation:none}}
+.role{display:block;width:100%;text-align:left;padding:16px 18px;margin:0 0 12px;background:var(--card);border:2px solid transparent}
+.role small{display:block;color:var(--mut);font-weight:400}
+.role.l{border-color:var(--L)}.role.r{border-color:var(--R)}
+.panel{background:var(--card);border-radius:16px;padding:18px;margin:12px 0}
+.code{font:800 48px/1 Inter,sans-serif;letter-spacing:.12em;color:var(--L)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row input{flex:1 1 140px}
+.st{color:var(--mut);font-size:14px;margin-top:8px}
+.tips{color:var(--mut);font-size:14px}
+#stage{position:fixed;inset:0;display:none;align-items:center;justify-content:center;gap:0;background:#000}
+.scr{position:relative;overflow:hidden;background:var(--bg);touch-action:none}
+.scr canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.seam{background:repeating-linear-gradient(0deg,#1b1d22 0 6px,#121317 6px 12px);align-self:stretch}
+.fab{position:absolute;bottom:max(14px,env(safe-area-inset-bottom));width:48px;height:48px;border-radius:50%;padding:0;background:rgba(30,32,40,.85);font-size:20px;z-index:3}
+.menu{position:absolute;inset:0;background:rgba(8,9,12,.94);z-index:4;display:none;padding:max(20px,env(safe-area-inset-top)) 18px 20px;overflow:auto}
+.menu.on{display:block}
+.menu h2{font:800 22px/1.2 Inter,sans-serif;margin:4px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.grid button{text-align:left;padding:14px}
+.grid button small{display:block;color:var(--mut);font-weight:400;font-size:13px}
+.grid button.on{outline:2px solid var(--c)}
+.cal{position:absolute;left:50%;top:max(16px,env(safe-area-inset-top));transform:translateX(-50%);display:none;flex-direction:column;gap:8px;z-index:2;background:rgba(15,16,20,.9);padding:10px;border-radius:14px;font-size:14px;width:min(92%,300px)}
+.cal .row{justify-content:space-between;flex-wrap:nowrap}.cal button{min-width:44px;padding:8px 10px}
+.hud{position:absolute;top:max(10px,env(safe-area-inset-top));font:800 40px/1 Inter;opacity:.9;z-index:2;pointer-events:none}
+.chip{position:absolute;top:max(10px,env(safe-area-inset-top));font-size:12px;color:var(--mut);z-index:2;pointer-events:none}
+</style>
+</head>
+<body>
+<section id="setup"><div class="wrap">
+  <h1><b>Dual</b><i>Fold</i></h1>
+  <p class="lead">Two phones, one screen. Open this page on both phones, give each one a side, and everything you draw, play or show runs across the hinge.</p>
+  <div class="hinge" aria-hidden="true"></div>
+  <button class="role l" id="bL">Left screen<small>The iPhone 14. Makes a pairing code.</small></button>
+  <button class="role r" id="bR">Right screen<small>The Galaxy S21 FE. Types the code.</small></button>
+  <div class="panel" id="pHost" hidden><div class="st">Pairing code: type it on the other phone</div><div class="code" id="code">······</div><div class="st" id="hSt">Starting…</div></div>
+  <div class="panel" id="pJoin" hidden><div class="row"><input id="cIn" inputmode="numeric" maxlength="6" placeholder="6-digit code" aria-label="Pairing code"><button id="bGo">Connect</button></div><div class="st" id="jSt">Both phones need internet only while pairing; after that they talk to each other directly over Wi‑Fi.</div></div>
+  <button id="bPrev" style="width:100%;margin-top:6px">Preview both screens on this device</button>
+  <p class="tips">Tip: for true full screen, use Share → Add to Home Screen on the iPhone and Install app on the Galaxy, then open DualFold from the home screen on both.</p>
+</div></section>
+<div id="stage"></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const PX_MM=6.03;                                      // CSS px per mm on both phones (~153 css px/inch)
+const DEF={L:{w:390,h:844},R:{w:412,h:915}};
+const SEAM_MM=18.8;                                    // bezel + case wall + hinge, screen to screen
+const APPS=[['hockey','Table hockey','2 players, puck crosses the hinge'],['sketch','Sketch','one canvas on both screens'],['photo','Photo','one picture, both screens'],['banner','Banner','scrolling text across both'],['calib','Calibrate','line the screens up']];
+let store={};try{store=JSON.parse(localStorage.getItem('dualfold')||'{}')}catch(e){}
+const save=()=>{try{localStorage.setItem('dualfold',JSON.stringify(store))}catch(e){}};
+
+class Screen{
+  constructor(role,box,fixed,send){
+    Object.assign(this,{role,box,fixed,send});
+    this.c=document.createElement('canvas');box.appendChild(this.c);this.g=this.c.getContext('2d');
+    this.me={...(fixed||DEF[role])};this.other={...DEF[role=='L'?'R':'L']};
+    this.set={seam:store.seam??Math.round(SEAM_MM*PX_MM),dy:store.dy??null};
+    this.app='hockey';this.off=0;this.segs=[];this.img=null;this.view=null;this.text=store.text||'DUALFOLD  ·  TWO PHONES ONE SCREEN  ·  ';
+    this.hk={p:{x:0,y:0,vx:0,vy:0},pad:{L:{x:-99,y:-99},R:{x:-99,y:-99}},sc:[0,0],last:0};this.started=performance.now();
+    this.ui();this.resize();this.reset();
+    const pt=e=>{const r=this.c.getBoundingClientRect();return this.toW((e.clientX-r.left)*this.me.w/r.width,(e.clientY-r.top)*this.me.h/r.height)};
+    let down=null;
+    this.c.addEventListener('pointerdown',e=>{this.c.setPointerCapture(e.pointerId);down=pt(e);this.input('down',down)});
+    this.c.addEventListener('pointermove',e=>{const p=pt(e);if(down||e.pointerType=='mouse'&&this.app=='hockey')this.input('move',p,down);if(down)down=p});
+    const up=()=>{if(down)this.input('up',down);down=null};this.c.addEventListener('pointerup',up);this.c.addEventListener('pointercancel',up);
+    if(!fixed)addEventListener('resize',()=>{this.resize();this.hello()});
+    const loop=t=>{this.frame(t);requestAnimationFrame(loop)};requestAnimationFrame(loop);
+  }
+  ui(){
+    const b=this.box,col=this.role=='L'?'var(--L)':'var(--R)';
+    b.insertAdjacentHTML('beforeend',`<div class="hud"></div><div class="chip"></div>
+      <button class="fab" aria-label="Menu">≡</button>
+      <div class="cal"><div class="row"><span>Hinge gap <b class="sv"></b></span><span><button data-k="seam" data-d="-5">−</button> <button data-k="seam" data-d="5">+</button></span></div>
+      <div class="row"><span>Up / down <b class="dv"></b></span><span><button data-k="dy" data-d="-3">▲</button> <button data-k="dy" data-d="3">▼</button></span></div>
+      <div class="row"><button data-k="reset">Reset</button><button data-k="done">Done</button></div></div>
+      <div class="menu" style="--c:${col}"><h2>DualFold</h2><div class="grid">${APPS.map(a=>`<button data-app="${a[0]}">${a[1]}<small>${a[2]}</small></button>`).join('')}</div>
+      <div class="row" style="margin-bottom:12px"><input class="txt" placeholder="Banner text" aria-label="Banner text"><button data-x="text">Set</button></div>
+      <div class="row"><button data-x="pick">Choose photo</button><button data-x="clear">Clear sketch</button><button data-x="score">Reset score</button><button data-x="full">Full screen</button><button data-x="close">Close</button></div>
+      <input type="file" accept="image/*" hidden></div>`);
+    const q=s=>b.querySelector(s);this.hud=q('.hud');this.chip=q('.chip');this.menu=q('.menu');this.cal=q('.cal');
+    const fab=q('.fab');fab.style[this.role=='L'?'left':'right']='14px';
+    this.hud.style[this.role=='L'?'right':'left']='18px';this.hud.style.color=col;this.chip.style[this.role=='L'?'left':'right']='16px';
+    fab.onclick=()=>{this.menu.classList.add('on');q('.txt').value=this.text;wake()};
+    this.menu.onclick=e=>{const t=e.target.closest('button');if(!t)return;
+      if(t.dataset.app){this.setApp(t.dataset.app,true);this.menu.classList.remove('on')}
+      const x=t.dataset.x;
+      if(x=='close')this.menu.classList.remove('on');
+      if(x=='clear'){this.segs=[];this.send({t:'clear'})}
+      if(x=='score'){this.hk.sc=[0,0];this.reset();this.send({t:'score'})}
+      if(x=='text'){this.setText(q('.txt').value||this.text,true);this.setApp('banner',true);this.menu.classList.remove('on')}
+      if(x=='pick')q('input[type=file]').click();
+      if(x=='full'){const d=document.documentElement;try{(d.requestFullscreen||d.webkitRequestFullscreen).call(d).catch(()=>{})}catch(e){}}
+    };
+    q('input[type=file]').onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image();im.onload=()=>{
+      const k=Math.min(1,2000/Math.max(im.width,im.height)),cv=document.createElement('canvas');cv.width=im.width*k;cv.height=im.height*k;
+      cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);const d=cv.toDataURL('image/jpeg',.85);
+      this.setImg(d,null);this.send({t:'img',d});this.setApp('photo',true);this.menu.classList.remove('on')};im.src=URL.createObjectURL(f)};
+    this.cal.onclick=e=>{const t=e.target.closest('button');if(!t)return;const k=t.dataset.k;
+      if(k=='done')return this.setApp('hockey',true);
+      if(k=='reset')this.applySet({seam:Math.round(SEAM_MM*PX_MM),dy:null},true);
+      else{const s={...this.set};if(k=='dy')s.dy=(s.dy??this.autoDy())+(+t.dataset.d)*(this.role=='R'?-1:1);else s.seam=Math.max(0,s.seam+(+t.dataset.d));this.applySet(s,true)}};
+  }
+  resize(){
+    if(!this.fixed)this.me={w:innerWidth,h:innerHeight};
+    const d=devicePixelRatio||1;this.c.width=this.me.w*d;this.c.height=this.me.h*d;this.g.setTransform(d,0,0,d,0,0);
+  }
+  // ---- shared world geometry ----
+  dims(){const L=this.role=='L'?this.me:this.other,R=this.role=='R'?this.me:this.other;return{L,R}}
+  autoDy(){const{L,R}=this.dims();return(L.h-R.h)/2}
+  geo(){const{L,R}=this.dims(),dy=this.set.dy??this.autoDy(),x1=L.w+this.set.seam;
+    return{L,R,dy,x1,W:x1+R.w,top:Math.max(0,dy),bot:Math.min(L.h,dy+R.h),y0:Math.min(0,dy),y1:Math.max(L.h,dy+R.h)}}
+  origin(){const g=this.geo();return this.role=='L'?{x:0,y:0}:{x:g.x1,y:g.dy}}
+  toW(x,y){const o=this.origin();return{x:x+o.x,y:y+o.y}}
+  // ---- messaging ----
+  hello(){this.send({t:'hello',w:this.me.w,h:this.me.h})}
+  connected(){this.hello();if(this.role=='L'){this.send({t:'set',s:this.set});this.send({t:'app',a:this.app});this.send({t:'text',v:this.text})}else this.ping()}
+  ping(){this.send({t:'ping',a:performance.now()})}
+  recv(m){switch(m.t){
+    case'hello':this.other={w:m.w,h:m.h};if(this.role=='L')this.reset();break;
+    case'set':this.applySet(m.s,false);break;
+    case'app':this.setApp(m.a,false);break;
+    case'ping':this.send({t:'pong',a:m.a,b:performance.now()});break;
+    case'pong':{const n=performance.now();this.off=m.b-(m.a+n)/2;if(!this.synced){this.synced=1;setTimeout(()=>this.ping(),800)}break}
+    case'pad':this.hk.pad.R={x:m.x,y:m.y};break;
+    case'hk':this.hk.p=m.p;this.hk.pad.L=m.l;this.hk.sc=m.s;break;
+    case'score':this.hk.sc=[0,0];if(this.role=='L')this.reset();break;
+    case'seg':this.segs.push(m.s);break;
+    case'clear':this.segs=[];break;
+    case'img':this.setImg(m.d,null);break;
+    case'view':this.view=m.v;break;
+    case'text':this.setText(m.v,false);break;
+  }}
+  applySet(s,share){this.set=s;store.seam=s.seam;store.dy=s.dy;save();if(share)this.send({t:'set',s});if(this.role=='L')this.reset()}
+  setApp(a,share){this.app=a;this.cal.style.display=a=='calib'?'flex':'none';if(share)this.send({t:'app',a});this.menu.querySelectorAll('[data-app]').forEach(b=>b.classList.toggle('on',b.dataset.app==a))}
+  setText(v,share){this.text=v;store.text=v;save();if(share)this.send({t:'text',v})}
+  setImg(d,v){const im=new Image();im.onload=()=>{this.img=im;const g=this.geo(),s=Math.max(g.W/im.width,(g.y1-g.y0)/im.height);this.view=v||{x:g.W/2,y:(g.y0+g.y1)/2,s}};im.src=d}
+  // ---- input ----
+  input(kind,p,prev){
+    const a=this.app;
+    if(a=='hockey'&&kind!='up'){this.myPad(p)}
+    if(a=='sketch'&&kind=='move'&&prev){const s=[prev.x,prev.y,p.x,p.y,this.role];this.segs.push(s);this.send({t:'seg',s})}
+    if(a=='sketch'&&kind=='down'){const s=[p.x,p.y,p.x+.1,p.y+.1,this.role];this.segs.push(s);this.send({t:'seg',s})}
+    if(a=='photo'&&this.view&&kind=='move'&&prev){this.view={...this.view,x:this.view.x+p.x-prev.x,y:this.view.y+p.y-prev.y};this.send({t:'view',v:this.view})}
+  }
+  myPad(p){const g=this.geo(),r=34;
+    const lo=this.role=='L'?r:g.x1+r,hi=this.role=='L'?g.L.w-r:g.W-r;
+    const q={x:Math.min(hi,Math.max(lo,p.x)),y:Math.min(g.bot-r,Math.max(g.top+r,p.y))};
+    this.hk.pad[this.role]=q;if(this.role=='R')this.send({t:'pad',...q})}
+  // ---- hockey physics (left phone is the referee) ----
+  reset(serve){const g=this.geo();this.hk.p={x:g.W/2,y:(g.top+g.bot)/2,vx:(serve??(Math.random()<.5?1:-1))*0.25,vy:(Math.random()-.5)*.2}}
+  physics(dt){
+    const g=this.geo(),P=this.hk.p,pr=22,mr=34,gh=(g.bot-g.top)*.18,cy=(g.top+g.bot)/2;
+    for(let k=0;k<4;k++){const h=dt/4;P.x+=P.vx*h;P.y+=P.vy*h;
+      if(P.y<g.top+pr){P.y=g.top+pr;P.vy=Math.abs(P.vy)}if(P.y>g.bot-pr){P.y=g.bot-pr;P.vy=-Math.abs(P.vy)}
+      const inGoal=Math.abs(P.y-cy)<gh;
+      if(P.x<pr&&!inGoal){P.x=pr;P.vx=Math.abs(P.vx)}if(P.x>g.W-pr&&!inGoal){P.x=g.W-pr;P.vx=-Math.abs(P.vx)}
+      if(P.x<-pr){this.hk.sc[1]++;buzz();return this.reset(-1)}if(P.x>g.W+pr){this.hk.sc[0]++;buzz();return this.reset(1)}
+      for(const s of['L','R']){const m=this.hk.pad[s],pv=this.hk.prev?.[s]||m,dx=P.x-m.x,dy=P.y-m.y,d=Math.hypot(dx,dy);
+        if(d<pr+mr&&d>0){const nx=dx/d,ny=dy/d,mvx=(m.x-pv.x)/Math.max(dt,1),mvy=(m.y-pv.y)/Math.max(dt,1);
+          const rel=(P.vx-mvx)*nx+(P.vy-mvy)*ny;if(rel<0){P.vx-=1.9*rel*nx;P.vy-=1.9*rel*ny}P.x=m.x+nx*(pr+mr);P.y=m.y+ny*(pr+mr)}}
+    }
+    const sp=Math.hypot(P.vx,P.vy),mx=2.2;if(sp>mx){P.vx*=mx/sp;P.vy*=mx/sp}P.vx*=.999;P.vy*=.999;
+    this.hk.prev={L:{...this.hk.pad.L},R:{...this.hk.pad.R}};
+  }
+  // ---- drawing ----
+  frame(t){
+    const dt=Math.min(32,t-(this.lt||t));this.lt=t;
+    if(this.app=='hockey'&&this.role=='L'){this.physics(dt);this.send({t:'hk',p:this.hk.p,l:this.hk.pad.L,s:this.hk.sc})}
+    const x=this.g,o=this.origin(),g=this.geo(),{w,h}=this.me;
+    x.save();x.fillStyle='#0b0c10';x.fillRect(0,0,w,h);x.translate(-o.x,-o.y);
+    this['draw_'+this.app](x,g,t);x.restore();
+    this.hud.textContent=this.app=='hockey'?this.hk.sc[this.role=='L'?0:1]:'';
+    this.chip.textContent=this.status||'';
+  }
+  draw_hockey(x,g){
+    const cy=(g.top+g.bot)/2,gh=(g.bot-g.top)*.18;
+    x.fillStyle='#0f1a24';x.fillRect(0,g.top,g.W,g.bot-g.top);
+    x.strokeStyle='rgba(255,255,255,.18)';x.lineWidth=3;x.strokeRect(1.5,g.top+1.5,g.W-3,g.bot-g.top-3);
+    x.beginPath();x.arc(g.W/2,cy,90,0,7);x.moveTo(g.W/2,g.top);x.lineTo(g.W/2,g.bot);x.stroke();
+    x.lineWidth=10;x.strokeStyle='#ff7a1a';x.beginPath();x.moveTo(3,cy-gh);x.lineTo(3,cy+gh);x.stroke();
+    x.strokeStyle='#18d6ff';x.beginPath();x.moveTo(g.W-3,cy-gh);x.lineTo(g.W-3,cy+gh);x.stroke();
+    const disc=(p,r,c)=>{x.fillStyle=c;x.beginPath();x.arc(p.x,p.y,r,0,7);x.fill();x.fillStyle='rgba(255,255,255,.25)';x.beginPath();x.arc(p.x-r*.25,p.y-r*.25,r*.45,0,7);x.fill()};
+    disc(this.hk.pad.L,34,'#ff7a1a');disc(this.hk.pad.R,34,'#18d6ff');disc(this.hk.p,22,'#f3f1ec');
+  }
+  draw_sketch(x,g){
+    x.fillStyle='#f3f1ec';x.fillRect(0,g.y0,g.W,g.y1-g.y0);x.lineCap='round';x.lineWidth=6;
+    for(const s of this.segs){x.strokeStyle=s[4]=='L'?'#e2600a':'#0094c2';x.beginPath();x.moveTo(s[0],s[1]);x.lineTo(s[2],s[3]);x.stroke()}
+    if(!this.segs.length){x.fillStyle='#9aa0a8';x.font='600 20px Inter';x.textAlign='center';x.fillText('Draw a line from one screen to the other',g.W/2,(g.y0+g.y1)/2)}
+  }
+  draw_photo(x,g){
+    if(!this.img||!this.view){x.fillStyle='#9aa0a8';x.font='600 20px Inter';x.textAlign='center';x.fillText('Menu → Choose photo',g.W/2,(g.y0+g.y1)/2);return}
+    const v=this.view,iw=this.img.width*v.s,ih=this.img.height*v.s;x.drawImage(this.img,v.x-iw/2,v.y-ih/2,iw,ih);
+  }
+  draw_banner(x,g,t){
+    const now=t+(this.role=='R'?this.off:0),cy=(g.top+g.bot)/2,fs=Math.min(420,(g.bot-g.top)*.55);
+    x.font=`${fs}px Anton, Impact, sans-serif`;x.textBaseline='middle';const tw=x.measureText(this.text).width+80,sp=.16;
+    const px=g.W-((now*sp)%(tw+g.W));const gr=x.createLinearGradient(0,0,g.W,0);gr.addColorStop(0,'#ff7a1a');gr.addColorStop(1,'#18d6ff');x.fillStyle=gr;x.fillText(this.text,px,cy);
+  }
+  draw_calib(x,g){
+    x.lineWidth=4;x.strokeStyle='#f3f1ec';
+    for(let k=-g.W;k<g.W+g.y1;k+=120){x.beginPath();x.moveTo(k,g.y0);x.lineTo(k+(g.y1-g.y0),g.y1);x.stroke()}
+    x.strokeStyle='#ff7a1a';for(let y=Math.ceil(g.y0/100)*100;y<g.y1;y+=100){x.beginPath();x.moveTo(0,y);x.lineTo(g.W,y);x.stroke()}
+    x.strokeStyle='#18d6ff';x.lineWidth=6;x.beginPath();x.arc(g.W/2,(g.top+g.bot)/2,Math.min(g.W,g.bot-g.top)*.38,0,7);x.stroke();
+    this.cal.querySelector('.sv').textContent=(this.set.seam/PX_MM).toFixed(1)+' mm';
+    this.cal.querySelector('.dv').textContent=((g.dy)/PX_MM).toFixed(1)+' mm';
+  }
+}
+try{document.fonts.load('100px Anton')}catch(e){}
+const buzz=()=>{try{navigator.vibrate&&navigator.vibrate(60)}catch(e){}};
+let lock=null;const wake=async()=>{try{if(!lock&&navigator.wakeLock)lock=await navigator.wakeLock.request('screen');lock?.addEventListener?.('release',()=>lock=null)}catch(e){}};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'&&lock===null)wake()});
+
+const stage=$('#stage');
+function mkBox(){const d=document.createElement('div');d.className='scr';return d}
+function go(){$('#setup').style.display='none';stage.style.display='flex'}
+
+// ---- one phone, real link ----
+function single(role,conn){
+  go();const b=mkBox();b.style.cssText='position:fixed;inset:0';stage.appendChild(b);
+  let open=false;const s=new Screen(role,b,null,m=>{if(open)try{conn.send(m)}catch(e){}});
+  const hook=c=>{conn=c;c.on('open',()=>{open=true;s.status='';s.connected()});c.on('data',m=>s.recv(m));
+    c.on('close',()=>{open=false;s.status='Other screen disconnected'});};
+  return{s,hook};
+}
+$('#bL').onclick=()=>{
+  if(!window.Peer)return $('#hSt').textContent='Could not load the pairing library. Check the internet connection.';
+  $('#pHost').hidden=false;$('#pJoin').hidden=true;
+  const code=String(Math.floor(100000+Math.random()*900000)),peer=new Peer('dualfold-v1-'+code);
+  peer.on('open',()=>{$('#code').textContent=code;$('#hSt').textContent='Waiting for the right screen…'});
+  peer.on('error',e=>{$('#hSt').textContent=e.type=='unavailable-id'?'Code taken, tap Left screen again':'Pairing error: '+e.type});
+  let ui=null;peer.on('connection',c=>{wake();if(!ui){ui=single('L',c)}ui.hook(c);ui.s.status='Connecting…'});
+};
+$('#bR').onclick=()=>{$('#pJoin').hidden=false;$('#pHost').hidden=true;$('#cIn').focus()};
+$('#bGo').onclick=()=>{
+  const code=$('#cIn').value.replace(/\D/g,'');if(code.length!=6)return $('#jSt').textContent='The code has 6 digits.';
+  if(!window.Peer)return $('#jSt').textContent='Could not load the pairing library. Check the internet connection.';
+  $('#jSt').textContent='Connecting…';wake();const peer=new Peer();
+  peer.on('open',()=>{const c=peer.connect('dualfold-v1-'+code,{reliable:true});const ui=single('R',c);ui.hook(c);ui.s.status='Connecting…'});
+  peer.on('error',e=>{$('#jSt').textContent=e.type=='peer-unavailable'?'No left screen with that code.':'Pairing error: '+e.type});
+};
+// ---- preview: both screens on one device ----
+$('#bPrev').onclick=()=>{
+  go();const wrap=document.createElement('div'),bl=mkBox(),seam=document.createElement('div'),br=mkBox();seam.className='seam';
+  wrap.style.position='relative';for(const e of[bl,seam,br])e.style.position='absolute';wrap.append(bl,seam,br);stage.append(wrap);let A,B;
+  A=new Screen('L',bl,DEF.L,m=>setTimeout(()=>B&&B.recv(m)));B=new Screen('R',br,DEF.R,m=>setTimeout(()=>A&&A.recv(m)));
+  const fit=()=>{const g=A.geo(),k=Math.min(innerWidth/g.W,innerHeight/(g.y1-g.y0))*.96,px=v=>v*k+'px';
+    wrap.style.width=px(g.W);wrap.style.height=px(g.y1-g.y0);
+    Object.assign(bl.style,{left:0,top:px(-g.y0),width:px(g.L.w),height:px(g.L.h)});
+    Object.assign(br.style,{left:px(g.x1),top:px(g.dy-g.y0),width:px(g.R.w),height:px(g.R.h)});
+    Object.assign(seam.style,{left:px(g.L.w),top:0,width:px(A.set.seam),height:'100%'})};
+  const sync=(s,o)=>{const ap=s.applySet.bind(s);s.applySet=(v,sh)=>{ap(v,sh);fit()}};sync(A);sync(B);
+  A.connected();B.connected();addEventListener('resize',fit);fit();
+};
+}
+</script>
+</body>
+</html>
